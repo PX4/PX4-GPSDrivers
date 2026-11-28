@@ -844,6 +844,9 @@ int GPSDriverAshtech::parseChar(uint8_t b)
 			if ((HEXDIGIT_CHAR(checksum >> 4) == *(_rx_buffer + _rx_buffer_bytes - 2)) &&
 			    (HEXDIGIT_CHAR(checksum & 0x0F) == *(_rx_buffer + _rx_buffer_bytes - 1))) {
 				iRet = _rx_buffer_bytes;
+				// End the sentence at the '*': the handlers parse it with string functions, and the buffer
+				// still holds bytes of earlier, longer sentences after it.
+				_rx_buffer[_rx_buffer_bytes - 3] = '\0';
 
 				if (_rtcm_parsing) {
 					_rtcm_parsing->reset();
