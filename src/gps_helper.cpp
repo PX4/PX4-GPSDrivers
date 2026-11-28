@@ -107,7 +107,7 @@ void GPSHelper::ECEF2lla(double ecef_x, double ecef_y, double ecef_z, double &la
 
 bool GPSHelper::nmeaNextField(char *&p, double &value)
 {
-	if (p && *(++p) != ',') {
+	if (p && *p != '\0' && *(++p) != ',' && *p != '\0') {
 		value = strtod(p, &p);
 		return true;
 	}
@@ -117,7 +117,7 @@ bool GPSHelper::nmeaNextField(char *&p, double &value)
 
 bool GPSHelper::nmeaNextField(char *&p, float &value)
 {
-	if (p && *(++p) != ',') {
+	if (p && *p != '\0' && *(++p) != ',' && *p != '\0') {
 		value = strtof(p, &p);
 		return true;
 	}
@@ -127,7 +127,7 @@ bool GPSHelper::nmeaNextField(char *&p, float &value)
 
 bool GPSHelper::nmeaNextField(char *&p, int &value)
 {
-	if (p && *(++p) != ',') {
+	if (p && *p != '\0' && *(++p) != ',' && *p != '\0') {
 		value = strtol(p, &p, 10);
 		return true;
 	}
@@ -137,7 +137,7 @@ bool GPSHelper::nmeaNextField(char *&p, int &value)
 
 bool GPSHelper::nmeaNextField(char *&p, char &value)
 {
-	if (p && *(++p) != ',') {
+	if (p && *p != '\0' && *(++p) != ',' && *p != '\0') {
 		value = *(p++);
 		return true;
 	}
