@@ -128,7 +128,7 @@ int
 GPSDriverEmlidReach::receive(unsigned timeout)
 {
 	uint8_t read_buff[GPS_READ_BUFFER_SIZE];
-	unsigned read_buff_len = 0;
+	int read_buff_len = 0;
 	uint8_t read_ind = 0;
 	int return_status = 0;
 
@@ -137,6 +137,11 @@ GPSDriverEmlidReach::receive(unsigned timeout)
 	while (true) {
 		// read from serial, timeout may be truncated further in read()
 		read_buff_len = read(read_buff, sizeof(read_buff), timeout);
+
+		if (read_buff_len < 0) {
+			// something went wrong when reading
+			return -1;
+		}
 
 		if (read_buff_len > 0) {
 			read_ind = 0;
