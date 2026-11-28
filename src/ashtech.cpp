@@ -615,7 +615,9 @@ int GPSDriverAshtech::handleMessage(int len)
 		// when finished we get one of the follwing messages:
 		// - successful: $PASHR,RECEIPT,POS,AVG,100,FINISHED,114642.81,28.12.2011,5542.5178481,N,03739.2954994,E,176.334,OK,CONTINUOUS,100.20*09
 		// - unsuccessful: $PASHR,RECEIPT,POS,AVG,100,FINISHED,124628.01,28.12.2011,ERR
-		char *finished_find = strstr((char *)_rx_buffer, "FINISHED,");
+		// Only act on the result of the survey-in that activateCorrectionOutput() started. activateRTCMOutput()
+		// receives while it waits for its ACKs, so acting on any other result nested one call deeper per result.
+		char *finished_find = _survey_in_start != 0 ? strstr((char *)_rx_buffer, "FINISHED,") : nullptr;
 
 		if (finished_find) {
 			const bool error = strstr((const char *)_rx_buffer, "ERR");
