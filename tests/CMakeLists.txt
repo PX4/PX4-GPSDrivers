@@ -48,3 +48,16 @@ target_compile_definitions(gps-ubx-test PRIVATE
 target_compile_options(gps-ubx-test PRIVATE -Wall -Wextra)
 add_test(NAME GPSUbxSurveyIn COMMAND gps-ubx-test)
 set_tests_properties(GPSUbxSurveyIn PROPERTIES TIMEOUT 10)
+
+add_executable(gps-emlid-test
+    gps-emlid-test.cpp
+    ${gps_driver_source_dir}/emlid_reach.cpp
+    ${gps_driver_source_dir}/gps_helper.cpp
+)
+target_include_directories(gps-emlid-test PRIVATE ${gps_driver_source_dir}/)
+target_compile_definitions(gps-emlid-test PRIVATE
+    GPS_DEFINITIONS_HEADER="${CMAKE_CURRENT_SOURCE_DIR}/definitions.h"
+)
+target_compile_options(gps-emlid-test PRIVATE -Wall -Wextra)
+add_test(NAME GPSEmlidReach COMMAND gps-emlid-test)
+set_tests_properties(GPSEmlidReach PROPERTIES TIMEOUT 10)
