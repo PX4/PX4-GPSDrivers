@@ -132,7 +132,8 @@ int GPSDriverSBF::configure(unsigned &baudrate, const GPSConfig &config)
 			response_detected = true;
 		}
 
-		if (offset >= sizeof(buf)) {
+		// read() stores the timeout in the first sizeof(int) bytes of the buffer it is given
+		if (offset + sizeof(int) > sizeof(buf)) {
 			offset = 1;
 		}
 
@@ -307,7 +308,8 @@ bool GPSDriverSBF::sendMessageAndWaitForAck(const char *msg, const int timeout)
 			found_response = true;
 		}
 
-		if (offset >= sizeof(buf)) {
+		// read() stores the timeout in the first sizeof(int) bytes of the buffer it is given
+		if (offset + sizeof(int) > sizeof(buf)) {
 			offset = 1;
 		}
 
