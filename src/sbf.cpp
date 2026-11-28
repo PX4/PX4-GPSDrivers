@@ -45,6 +45,7 @@
 #include "gps_time.h"
 #include "rtcm.h"
 
+#include <stddef.h>
 #include <string.h>
 #include <ctime>
 #include <cmath>
@@ -501,10 +502,43 @@ int GPSDriverSBF::payloadRxDone()
 		return 0;
 	}
 
+	// A block shorter than the fields its handler reads would be completed from whatever the previous block, or the
+	// uninitialized buffer, left there. PVTGeodetic must hold its revision 0 fields (up to AlertFlag); VelCovGeodetic
+	// and DOP have a single revision.
+	size_t min_length = 0;
+
+	switch (_buf.msg_id) {
+	case SBF_ID_PVTGeodetic:
+		min_length = offsetof(sbf_buf_t, payload_pvt_geodetic.nr_bases);
+		break;
+
+	case SBF_ID_VelCovGeodetic:
+		min_length = offsetof(sbf_buf_t, payload_vel_col_geodetic) + sizeof(_buf.payload_vel_col_geodetic);
+		break;
+
+	case SBF_ID_DOP:
+		min_length = offsetof(sbf_buf_t, payload_dop) + sizeof(_buf.payload_dop);
+		break;
+
+	default:
+		break;
+	}
+
+	if (_buf.length < min_length) {
+		SBF_TRACE_RXMSG("Rx short block");
+		return 0;
+	}
+
 	// handle message
 	switch (_buf.msg_id) {
 	case SBF_ID_PVTGeodetic: SBF_TRACE_RXMSG("Rx PVTGeodetic");
 		_msg_status |= 1;
+
+		// HAccuracy and VAccuracy came with revision 2: a block without them reports their Do-Not-Use value
+		if (_buf.length < offsetof(sbf_buf_t, payload_pvt_geodetic.v_accuracy) + sizeof(_buf.payload_pvt_geodetic.v_accuracy)) {
+			_buf.payload_pvt_geodetic.h_accuracy = 65535;
+			_buf.payload_pvt_geodetic.v_accuracy = 65535;
+		}
 
 		if (_buf.payload_pvt_geodetic.mode_type < 1) {
 			_gps_position->fix_type = 1;
