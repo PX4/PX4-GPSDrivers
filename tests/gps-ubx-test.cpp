@@ -93,17 +93,26 @@ public:
 		queue(bytes);
 	}
 
-	// NAV-SAT: 8-byte header with numSvs at offset 5, then 12 bytes per satellite, gnssId and svId first.
-	void satellites(const std::vector<std::pair<uint8_t, uint8_t>> &gnss_sv_ids)
+	struct Satellite {
+		uint8_t gnss_id;
+		uint8_t sv_id;
+		int16_t azimuth = 0;
+	};
+
+	// NAV-SAT: 8-byte header with numSvs at offset 5, then 12 bytes per satellite.
+	// Each starts with gnssId, svId, cno and elev, then azim as a little-endian I2.
+	void satellites(const std::vector<Satellite> &sats)
 	{
 		Bytes payload(8, 0);
 		payload[4] = 1;
-		payload[5] = uint8_t(gnss_sv_ids.size());
+		payload[5] = uint8_t(sats.size());
 
-		for (const auto &[gnss_id, sv_id] : gnss_sv_ids) {
+		for (const Satellite &sat : sats) {
 			Bytes satellite(12, 0);
-			satellite[0] = gnss_id;
-			satellite[1] = sv_id;
+			satellite[0] = sat.gnss_id;
+			satellite[1] = sat.sv_id;
+			satellite[4] = uint8_t(uint16_t(sat.azimuth));
+			satellite[5] = uint8_t(uint16_t(sat.azimuth) >> 8);
 			payload.insert(payload.end(), satellite.begin(), satellite.end());
 		}
 
@@ -399,6 +408,19 @@ int main()
 				const std::vector<uint8_t> expected{159, 163, 33, 64, 65, 32, 211, 193};
 				CHECK(f.satellite_info.count == expected.size());
 				CHECK(std::equal(expected.begin(), expected.end(), f.satellite_info.svid));
+			}
+		},
+		{
+			"nav-sat-azimuth-saturates", [] {
+				Fixture f;
+				f.success(1);
+				// 0..360 degrees scales into 0..255, and anything outside saturates instead of wrapping.
+				f.receiver.satellites({{0, 1, -32768}, {0, 2, -1}, {0, 3, 0}, {0, 4, 180},
+					{0, 5, 360}, {0, 6, 361}, {0, 7, 567}, {0, 8, 32767}});
+				f.driver.receive(100);
+				const std::vector<uint8_t> expected{0, 0, 0, 127, 255, 255, 255, 255};
+				CHECK(f.satellite_info.count == expected.size());
+				CHECK(std::equal(expected.begin(), expected.end(), f.satellite_info.azimuth));
 			}
 		},
 	};

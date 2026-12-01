@@ -2311,6 +2311,14 @@ GPSDriverUBX::payloadRxAdd(const uint8_t b)
 	return ret;
 }
 
+// The receiver reports azimuth as 0..360 degrees in a signed 16-bit field, and
+// satellite_info packs it into a uint8_t. Clamp so a corrupt frame saturates instead of wrapping.
+static uint8_t scaleAzimuth(int16_t azim_deg)
+{
+	const int32_t clamped = azim_deg < 0 ? 0 : (azim_deg > 360 ? 360 : azim_deg);
+	return static_cast<uint8_t>(clamped * 255 / 360);
+}
+
 int	// -1 = error, 0 = ok, 1 = payload completed
 GPSDriverUBX::payloadRxAddNavSat(const uint8_t b)
 {
@@ -2404,16 +2412,11 @@ GPSDriverUBX::payloadRxAddNavSat(const uint8_t b)
 				_satellite_info->svid[sat_index]	  = svinfo_svid;
 				// NAV-SAT flags: bits 2..0 qualityInd, bit 3 svUsed
 				_satellite_info->used[sat_index]	  = static_cast<uint8_t>((_buf.payload_rx_nav_sat_part2.flags >> 3) & 0x01);
-				// TODO: elev and azim are signed on the wire but unsigned in satellite_info, so
-				// negatives wrap. Needs SatelliteInfo.msg to carry signed angles and an unknown
-				// marker; its elevation comment is inverted too.
+				// TODO: elev is signed on the wire but unsigned in satellite_info, so negatives wrap.
+				// Needs SatelliteInfo.msg to carry signed angles and an unknown marker.
+				// Its elevation comment is inverted too.
 				_satellite_info->elevation[sat_index] = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.elev);
-				// azim is a signed 16-bit wire field, so it can carry values outside
-				// [0, 360]. Scaling such a value and casting the float to uint8_t
-				// is undefined behaviour, so clamp into the representable range first.
-				_satellite_info->azimuth[sat_index] = static_cast<uint8_t>(
-						std::fmin(255.0f, std::fmax(0.0f,
-								static_cast<float>(_buf.payload_rx_nav_sat_part2.azim) * 255.0f / 360.0f)));
+				_satellite_info->azimuth[sat_index]	  = scaleAzimuth(_buf.payload_rx_nav_sat_part2.azim);
 				_satellite_info->snr[sat_index]		  = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.cno);
 				_satellite_info->prn[sat_index]		  = svinfo_svid;
 				UBX_TRACE_SVINFO("SAT #%02u  svid %3u  used %u  elevation %3u  azimuth %3u  snr %3u  prn %3u",
@@ -2471,14 +2474,9 @@ GPSDriverUBX::payloadRxAddNavSvinfo(const uint8_t b)
 				_satellite_info->svid[sat_index]      = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.svid);
 				// NAV-SVINFO flags: bit 0 svUsed
 				_satellite_info->used[sat_index]      = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.flags & 0x01);
-				// TODO: same elev/azim wrap as NAV-SAT above
+				// TODO: same elev wrap as NAV-SAT above
 				_satellite_info->elevation[sat_index] = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.elev);
-				// azim is a signed 16-bit wire field, so it can carry values outside
-				// [0, 360]. Scaling such a value and casting the float to uint8_t
-				// is undefined behaviour, so clamp into the representable range first.
-				_satellite_info->azimuth[sat_index] = static_cast<uint8_t>(
-						std::fmin(255.0f, std::fmax(0.0f,
-								static_cast<float>(_buf.payload_rx_nav_svinfo_part2.azim) * 255.0f / 360.0f)));
+				_satellite_info->azimuth[sat_index]   = scaleAzimuth(_buf.payload_rx_nav_svinfo_part2.azim);
 				_satellite_info->snr[sat_index]       = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.cno);
 				_satellite_info->prn[sat_index]       = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.svid);
 
