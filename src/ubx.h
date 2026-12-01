@@ -268,6 +268,16 @@
 #define UBX_TX_CFG_RST_MODE_HARDWARE            0
 #define UBX_TX_CFG_RST_MODE_SOFTWARE            1
 
+/* TX CFG-CFG message contents
+ * deviceMask selects the storage that clear and save act on. A mask of 0 selects none.
+ */
+#define UBX_TX_CFG_CFG_DEVICE_BBR               (1 << 0)
+#define UBX_TX_CFG_CFG_DEVICE_FLASH             (1 << 1)
+#define UBX_TX_CFG_CFG_DEVICE_EEPROM            (1 << 2)        /**< protocol versions below 14.00 only */
+#define UBX_TX_CFG_CFG_DEVICE_SPIFLASH          (1 << 4)        /**< protocol versions below 14.00 only */
+#define UBX_TX_CFG_CFG_DEVICE_ALL               (UBX_TX_CFG_CFG_DEVICE_BBR | UBX_TX_CFG_CFG_DEVICE_FLASH | \
+		UBX_TX_CFG_CFG_DEVICE_EEPROM | UBX_TX_CFG_CFG_DEVICE_SPIFLASH)
+
 /* TX CFG-GNSS message contents
  */
 #define UBX_TX_CFG_GNSS_GNSSID_GPS              0       /**< gnssId of GPS */
