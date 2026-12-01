@@ -52,114 +52,6 @@ check_dependencies() {
     fi
 }
 
-create_definitions_h() {
-    local dir="$1"
-    cat > "$dir/definitions.h" << 'EOF'
-#pragma once
-#include <cstdint>
-#include <ctime>
-
-struct sensor_gnss_s {
-    uint64_t timestamp;
-    uint64_t time_utc_usec;
-    double latitude;
-    double longitude;
-    float altitude_msl;
-    float altitude_ellipsoid;
-    float eph;
-    float epv;
-    float speed_accuracy;
-    float course_accuracy;
-    float ground_speed;
-    float vel_north;
-    float vel_east;
-    float vel_down;
-    float course;
-    int32_t lat;
-    int32_t lon;
-    int32_t alt;
-    float heading;
-    float heading_offset;
-    float heading_accuracy;
-    float yaw;
-    float yaw_offset;
-    uint8_t fix_type;
-    uint8_t satellites_used;
-    bool vel_ned_valid;
-    bool rtcm_injection_rate;
-};
-
-struct satellite_info_s {
-    uint64_t timestamp;
-    uint8_t count;
-    uint8_t svid[20];
-    uint8_t used[20];
-    uint8_t elevation[20];
-    uint8_t azimuth[20];
-    uint8_t snr[20];
-    uint8_t prn[20];
-};
-
-struct sensor_gnss_relative_s {
-    uint64_t timestamp;
-    uint64_t timestamp_sample;
-    uint16_t time_utc_usec;
-    uint16_t reference_station_id;
-    float position[3];
-    float position_accuracy[3];
-    float heading;
-    float heading_accuracy;
-    float position_length;
-    float accuracy_length;
-    bool gnss_fix_ok;
-    bool differential_solution;
-    bool relative_position_valid;
-    bool carrier_solution_floating;
-    bool carrier_solution_fixed;
-    bool moving_base_mode;
-    bool reference_position_miss;
-    bool reference_observations_miss;
-    bool heading_valid;
-    bool relative_position_normalized;
-};
-
-struct sensor_gnss_rf_s
-{
-	uint64_t timestamp;
-	uint64_t timestamp_sample;
-	uint32_t device_id;
-	uint32_t post_status;
-	uint32_t center_frequency;
-	uint16_t noise_per_ms;
-	uint16_t automatic_gain_control;
-	uint8_t block_id;
-	uint8_t antenna_status;
-	uint8_t antenna_power;
-	uint8_t jamming_indicator;
-	uint8_t jamming_state;
-	int8_t i_offset;
-	uint8_t i_magnitude;
-	int8_t q_offset;
-	uint8_t q_magnitude;
-	uint8_t _padding0[7];
-};
-
-struct sensor_gnss_spectrum_s
-{
-	uint64_t timestamp;
-	uint64_t timestamp_sample;
-	uint32_t device_id;
-	uint32_t spectrum_span;
-	uint32_t resolution;
-	uint32_t center_frequency;
-	uint8_t block_id;
-	uint8_t spectrum[256];
-	uint8_t programmable_gain_amplifier;
-	uint8_t _padding0[6];
-};
-EOF
-}
-
 create_cmake_file() {
     local dir="$1"
     cat > "$dir/CMakeLists.txt" << 'EOF'
@@ -202,16 +94,24 @@ build_version() {
 
     info "Checking out $ref to $work_dir..."
 
+    local definitions="$work_dir/tests/definitions.h"
+
     # Create worktree or copy
     if [ "$ref" = "HEAD" ] || [ "$ref" = "." ]; then
         # Use current working tree
         cp -r "$REPO_ROOT/src" "$work_dir/"
         [ -f "$REPO_ROOT/CMakeLists.txt" ] && cp "$REPO_ROOT/CMakeLists.txt" "$work_dir/"
+        definitions="$REPO_ROOT/tests/definitions.h"
     else
         git -C "$REPO_ROOT" archive "$ref" | tar -x -C "$work_dir"
     fi
 
-    create_definitions_h "$work_dir"
+    # The unit tests keep this host contract in step with the drivers, so it builds each ref as it was.
+    if ! cp "$definitions" "$work_dir/definitions.h"; then
+        error "No tests/definitions.h in $version_name ($ref)"
+        return 1
+    fi
+
     create_cmake_file "$work_dir"
 
     info "Building $version_name..."
