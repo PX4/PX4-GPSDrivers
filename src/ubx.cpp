@@ -1181,9 +1181,9 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 			return -1;
 		}
 
-	} else if (_mode == UBXMode::Normal || _mode == UBXMode::GalileoHAS) {
+	} else if ((_mode == UBXMode::Normal || _mode == UBXMode::GalileoHAS) && _output_mode == OutputMode::GPS) {
 		// Undo the PPK output above: a reboot of the board doesn't power-cycle the receiver, which would otherwise
-		// keep sending MSM7 (over 10 kB/s on a multi-band receiver).
+		// keep sending MSM7 (over 10 kB/s on a multi-band receiver). RTCM output modes configure their own.
 		initCfgValset();
 		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE1230_UART1, 0);
 		cfgValset(RTCM_MSM7_UART1, 0);
