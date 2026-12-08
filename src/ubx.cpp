@@ -1385,18 +1385,19 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		}
 	}
 
+	// MON-SPAN is written either way: a node reboot doesn't power-cycle the receiver, so a rate set by an earlier
+	// boot would otherwise keep 270 bytes per RF block a second going. Its own VALSET, since not every receiver has it.
 #if defined(CONFIG_GPS_UBX_SPAN)
-
-	// UBX_MSG_MON_SPAN
-	if (_spectrum_analyzer) {
-		UBX_DEBUG("Configuration spectrum analyzer");
-		initCfgValset();
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 1);
-
-		sendCfgValsetAcked(true);
-	}
-
+	const bool spectrum_analyzer = _spectrum_analyzer;
+#else
+	const bool spectrum_analyzer = false;
 #endif
+	initCfgValset();
+	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_I2C, spectrum_analyzer ? 1 : 0);
+
+	if (sendCfgValsetAcked(false) < 0) {
+		UBX_DEBUG("UBX-MON-SPAN not supported by this receiver");
+	}
 
 	return 0;
 }
