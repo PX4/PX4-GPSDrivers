@@ -1181,17 +1181,6 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 			return -1;
 		}
 
-	} else if ((_mode == UBXMode::Normal || _mode == UBXMode::GalileoHAS) && _output_mode == OutputMode::GPS) {
-		// Undo the PPK output above: a reboot of the board doesn't power-cycle the receiver, which would otherwise
-		// keep sending MSM7 (over 10 kB/s on a multi-band receiver). RTCM output modes configure their own.
-		initCfgValset();
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE1230_UART1, 0);
-		cfgValset(RTCM_MSM7_UART1, 0);
-
-		if (sendCfgValsetAcked(false) < 0) {
-			UBX_DEBUG("RTCM output keys not supported by this receiver");
-		}
-
 	} else if (_mode == UBXMode::RoverWithStaticBaseUART2 || _mode == UBXMode::RoverWithMovingBaseUART2) {
 		UBX_DEBUG("Configuring UART2 for rover");
 		// UBX only on UART1, RTCM input on UART2
@@ -1406,19 +1395,18 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		}
 	}
 
-	// MON-SPAN is written either way: a node reboot doesn't power-cycle the receiver, so a rate set by an earlier
-	// boot would otherwise keep 270 bytes per RF block a second going. Its own VALSET, since not every receiver has it.
 #if defined(CONFIG_GPS_UBX_SPAN)
-	const bool spectrum_analyzer = _spectrum_analyzer;
-#else
-	const bool spectrum_analyzer = false;
-#endif
-	initCfgValset();
-	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_I2C, spectrum_analyzer ? 1 : 0);
 
-	if (sendCfgValsetAcked(false) < 0) {
-		UBX_DEBUG("UBX-MON-SPAN not supported by this receiver");
+	// UBX_MSG_MON_SPAN
+	if (_spectrum_analyzer) {
+		UBX_DEBUG("Configuration spectrum analyzer");
+		initCfgValset();
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 1);
+
+		sendCfgValsetAcked(true);
 	}
+
+#endif
 
 	return 0;
 }
