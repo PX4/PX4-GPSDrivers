@@ -1335,6 +1335,13 @@ private:
 	int sendCfgValsetAcked(bool report_ack_error = true);
 
 	/**
+	 * Rebuild the receiver's configuration from its non-volatile layers (CFG-CFG load), optionally deleting
+	 * them first (wipe)
+	 * @return true if the receiver acknowledged
+	 */
+	bool loadConfig(bool wipe_nonvolatile);
+
+	/**
 	 * Start or restart the survey-in procees. This is only used in RTCM ouput mode.
 	 * It will be called automatically after configuring.
 	 * @return 0 on success, <0 on error
