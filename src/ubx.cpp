@@ -1034,6 +1034,16 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		return -1;
 	}
 
+	// NAV-SIG gives C/N0 per signal (per band on a multi-band receiver), which NAV-SAT folds into one value per
+	// satellite. The driver doesn't decode it; it is there for whoever reads the raw stream (GPS_DUMP_COMM). Its own
+	// VALSET, since receivers older than M9 don't have it.
+	initCfgValset();
+	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_I2C, (_satellite_info != nullptr) ? 10 : 0);
+
+	if (sendCfgValsetAcked(false) < 0) {
+		UBX_DEBUG("UBX-NAV-SIG not supported by this receiver");
+	}
+
 	// Correction input status. RXM-COR reports every protocol (RTCM3, SPARTN, HAS) and is
 	// the only form on the X20, which has no RXM-RTCM; receivers without it get RXM-RTCM.
 	initCfgValset();
@@ -2100,6 +2110,10 @@ GPSDriverUBX::payloadRxInit()
 			memset(_satellite_info, 0, sizeof(*_satellite_info));        // initialize sat info
 		}
 
+		break;
+
+	case UBX_MSG_NAV_SIG:
+		_rx_state = UBX_RXMSG_IGNORE;        // raw stream only, see configureDevice()
 		break;
 
 	case UBX_MSG_NAV_SVIN:
