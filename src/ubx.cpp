@@ -112,7 +112,8 @@ GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void
 #if defined(CONFIG_GPS_UBX_SPAN)
 	_spectrum_analyzer(settings.spectrum_analyzer),
 #endif
-	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi)
+	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi),
+	_signal_info(settings.signal_info)
 
 {
 	decodeInit();
@@ -1035,10 +1036,10 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 	}
 
 	// NAV-SIG gives C/N0 per signal (per band on a multi-band receiver), which NAV-SAT folds into one value per
-	// satellite. The driver doesn't decode it; it is there for whoever reads the raw stream (GPS_DUMP_COMM). Its own
-	// VALSET, since receivers older than M9 don't have it.
+	// satellite. The driver doesn't decode it; it is there for whoever reads the raw stream. Same decimation as
+	// NAV-SAT, in a VALSET of its own since receivers older than M9 don't have it.
 	initCfgValset();
-	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_I2C, (_satellite_info != nullptr) ? 10 : 0);
+	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_I2C, _signal_info ? 10 : 0);
 
 	if (sendCfgValsetAcked(false) < 0) {
 		UBX_DEBUG("UBX-NAV-SIG not supported by this receiver");

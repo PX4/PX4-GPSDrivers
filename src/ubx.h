@@ -1132,6 +1132,7 @@ public:
 #endif
 		bool jam_det_sensitivity_hi;
 		UBXMode mode;
+		bool signal_info; ///< output NAV-SIG (C/N0 per signal) for the raw stream; the driver doesn't decode it
 	};
 
 	GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void *callback_user,
@@ -1443,4 +1444,5 @@ private:
 	const bool _spectrum_analyzer {};
 #endif
 	const bool _jam_det_sensitivity_hi {};
+	const bool _signal_info {};
 };
