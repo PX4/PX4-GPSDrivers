@@ -718,7 +718,7 @@ void GPSDriverAshtech::receiveWait(unsigned timeout_min)
 {
 	gps_abstime time_started = gps_absolute_time();
 
-	while (gps_absolute_time() < time_started + timeout_min * 1000) {
+	while (!aborted() && gps_absolute_time() < time_started + timeout_min * 1000) {
 		receive(timeout_min);
 	}
 }

@@ -67,7 +67,8 @@
 #define UBX_TRACE_SVINFO(...) {/*GPS_INFO(__VA_ARGS__);*/}    // NAV-SVINFO processing (debug use only, will cause rx buffer overflows)
 
 /**** Warning macros, disable to save memory */
-#define UBX_WARN(...)         {GPS_WARN(__VA_ARGS__);}
+// An aborted driver's steps fail by design, so their warnings would only mislead
+#define UBX_WARN(...)         {if (!aborted()) {GPS_WARN(__VA_ARGS__);}}
 #define UBX_DEBUG(...)        {/*GPS_WARN(__VA_ARGS__);*/}
 
 // RTCM3 message sets for a base: the station/bias messages plus GPS, GLONASS, Galileo and BeiDou
@@ -158,6 +159,10 @@ GPSDriverUBX::configure(unsigned &baudrate, const GPSConfig &config)
 		}
 
 		for (baud_i = 0; baud_i < sizeof(baudrates) / sizeof(baudrates[0]); baud_i++) {
+			if (aborted()) {
+				return -1;
+			}
+
 			unsigned test_baudrate = baudrates[baud_i];
 
 			if (!auto_baudrate && baudrate != test_baudrate) {
@@ -419,6 +424,10 @@ GPSDriverUBX::configure(unsigned &baudrate, const GPSConfig &config)
 		if (activateRTCMOutput(false) < 0) {
 			return -1;
 		}
+	}
+
+	if (aborted()) {
+		return -1;
 	}
 
 	_configured = true;
@@ -1720,7 +1729,7 @@ GPSDriverUBX::waitForAck(const uint16_t msg, const unsigned timeout, const bool 
 
 	gps_abstime time_started = gps_absolute_time();
 
-	while ((_ack_state == UBX_ACK_WAITING) && (gps_absolute_time() < time_started + timeout * 1000)) {
+	while ((_ack_state == UBX_ACK_WAITING) && !aborted() && (gps_absolute_time() < time_started + timeout * 1000)) {
 		receive(timeout);
 	}
 
@@ -1748,7 +1757,7 @@ GPSDriverUBX::waitForGnssReset()
 	// command. Keep reading while we wait, the receiver is still streaming.
 	const gps_abstime time_started = gps_absolute_time();
 
-	while (gps_absolute_time() < time_started + UBX_GNSS_RESET_TIME) {
+	while (!aborted() && gps_absolute_time() < time_started + UBX_GNSS_RESET_TIME) {
 		receive(UBX_CONFIG_TIMEOUT);
 	}
 }
@@ -1779,6 +1788,7 @@ GPSDriverUBX::receive(unsigned timeout)
 		if (ret < 0) {
 			/* something went wrong when polling or reading */
 			UBX_WARN("ubx poll_or_read err");
+
 			return -1;
 
 		} else if (ret > 0) {
