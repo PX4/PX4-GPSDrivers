@@ -90,6 +90,7 @@
 #define UBX_ID_NAV_TIMEUTC    0x21
 #define UBX_ID_NAV_SVINFO     0x30
 #define UBX_ID_NAV_SAT        0x35
+#define UBX_ID_NAV_SIG        0x43
 #define UBX_ID_NAV_STATUS     0x03
 #define UBX_ID_NAV_SVIN       0x3B
 #define UBX_ID_NAV_RELPOSNED  0x3C
@@ -149,6 +150,7 @@
 #define UBX_MSG_NAV_TIMEGPS   ((UBX_CLASS_NAV) | UBX_ID_NAV_TIMEGPS << 8)
 #define UBX_MSG_NAV_SVINFO    ((UBX_CLASS_NAV) | UBX_ID_NAV_SVINFO << 8)
 #define UBX_MSG_NAV_SAT       ((UBX_CLASS_NAV) | UBX_ID_NAV_SAT << 8)
+#define UBX_MSG_NAV_SIG       ((UBX_CLASS_NAV) | UBX_ID_NAV_SIG << 8)
 #define UBX_MSG_NAV_STATUS    ((UBX_CLASS_NAV) | UBX_ID_NAV_STATUS << 8)
 #define UBX_MSG_NAV_SVIN      ((UBX_CLASS_NAV) | UBX_ID_NAV_SVIN << 8)
 #define UBX_MSG_NAV_RELPOSNED ((UBX_CLASS_NAV) | UBX_ID_NAV_RELPOSNED << 8)
@@ -400,6 +402,7 @@
 #define UBX_CFG_KEY_MSGOUT_UBX_SEC_SIG_I2C       0x20910634
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_SVIN_I2C      0x20910088
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_SAT_I2C       0x20910015
+#define UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_I2C       0x20910345
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_STATUS_I2C    0x2091001a
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_DOP_I2C       0x20910038
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_PVT_I2C       0x20910006
@@ -1129,6 +1132,7 @@ public:
 #endif
 		bool jam_det_sensitivity_hi;
 		UBXMode mode;
+		bool signal_info; ///< output NAV-SIG (C/N0 per signal) for the raw stream; the driver doesn't decode it
 	};
 
 	GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void *callback_user,
@@ -1440,4 +1444,5 @@ private:
 	const bool _spectrum_analyzer {};
 #endif
 	const bool _jam_det_sensitivity_hi {};
+	const bool _signal_info {};
 };

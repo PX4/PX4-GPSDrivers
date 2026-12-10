@@ -112,7 +112,8 @@ GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void
 #if defined(CONFIG_GPS_UBX_SPAN)
 	_spectrum_analyzer(settings.spectrum_analyzer),
 #endif
-	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi)
+	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi),
+	_signal_info(settings.signal_info)
 
 {
 	decodeInit();
@@ -1032,6 +1033,16 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 
 	if (sendCfgValsetAcked() < 0) {
 		return -1;
+	}
+
+	// NAV-SIG gives C/N0 per signal (per band on a multi-band receiver), which NAV-SAT folds into one value per
+	// satellite. The driver doesn't decode it; it is there for whoever reads the raw stream. Same decimation as
+	// NAV-SAT, in a VALSET of its own since receivers older than M9 don't have it.
+	initCfgValset();
+	cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_I2C, _signal_info ? 10 : 0);
+
+	if (sendCfgValsetAcked(false) < 0) {
+		UBX_DEBUG("UBX-NAV-SIG not supported by this receiver");
 	}
 
 	// Correction input status. RXM-COR reports every protocol (RTCM3, SPARTN, HAS) and is
@@ -2100,6 +2111,10 @@ GPSDriverUBX::payloadRxInit()
 			memset(_satellite_info, 0, sizeof(*_satellite_info));        // initialize sat info
 		}
 
+		break;
+
+	case UBX_MSG_NAV_SIG:
+		_rx_state = UBX_RXMSG_IGNORE;        // raw stream only, see configureDevice()
 		break;
 
 	case UBX_MSG_NAV_SVIN:
