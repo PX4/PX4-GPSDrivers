@@ -222,7 +222,7 @@ void GPSDriverFemto::receiveWait(unsigned timeout_min)
 {
 	gps_abstime time_started = gps_absolute_time();
 
-	while (gps_absolute_time() < time_started + timeout_min * 1000) {
+	while (!aborted() && gps_absolute_time() < time_started + timeout_min * 1000) {
 		receive(timeout_min);
 	}
 
@@ -492,7 +492,7 @@ int GPSDriverFemto::writeAckedCommandFemto(const char *command, const char *repl
 	uint8_t buf[GPS_READ_BUFFER_SIZE];
 	gps_abstime time_started = gps_absolute_time();
 
-	while (time_started + timeout * 2000 > gps_absolute_time()) {
+	while (!aborted() && time_started + timeout * 2000 > gps_absolute_time()) {
 		int ret = read(buf, sizeof(buf), timeout);
 		buf[sizeof(buf) - 1] = 0;
 

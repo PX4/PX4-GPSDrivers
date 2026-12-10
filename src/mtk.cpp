@@ -141,6 +141,9 @@ GPSDriverMTK::receive(unsigned timeout)
 				j = 0;
 			}
 
+		} else if (aborted()) {
+			return -1;
+
 		} else {
 			gps_usleep(20000);
 		}

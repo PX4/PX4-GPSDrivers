@@ -136,11 +136,14 @@ GPSDriverEmlidReach::receive(unsigned timeout)
 
 	while (true) {
 		// read from serial, timeout may be truncated further in read()
-		read_buff_len = read(read_buff, sizeof(read_buff), timeout);
+		const int num_read = read(read_buff, sizeof(read_buff), timeout);
 
-		if (read_buff_len > 0) {
-			read_ind = 0;
+		if (num_read < 0) {
+			return -1;
 		}
+
+		read_buff_len = num_read;
+		read_ind = 0;
 
 		// process data in buffer return by read()
 		while (read_ind < read_buff_len) {

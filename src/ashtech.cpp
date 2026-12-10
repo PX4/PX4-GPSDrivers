@@ -718,7 +718,7 @@ void GPSDriverAshtech::receiveWait(unsigned timeout_min)
 {
 	gps_abstime time_started = gps_absolute_time();
 
-	while (gps_absolute_time() < time_started + timeout_min * 1000) {
+	while (!aborted() && gps_absolute_time() < time_started + timeout_min * 1000) {
 		receive(timeout_min);
 	}
 }
@@ -882,7 +882,8 @@ int GPSDriverAshtech::waitForReply(NMEACommand command, const unsigned timeout)
 	_command_state = NMEACommandState::waiting;
 	_waiting_for_command = command;
 
-	while (_command_state == NMEACommandState::waiting && gps_absolute_time() < time_started + timeout * 1000) {
+	while (_command_state == NMEACommandState::waiting && !aborted()
+	       && gps_absolute_time() < time_started + timeout * 1000) {
 		receive(timeout);
 	}
 

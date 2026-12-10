@@ -879,7 +879,10 @@ int GPSDriverNMEA::receive(unsigned timeout)
 
 		if (ret < 0) {
 			/* something went wrong when polling or reading */
-			NMEA_WARN("poll_or_read err");
+			if (!aborted()) {
+				NMEA_WARN("poll_or_read err");
+			}
+
 			return -1;
 
 		} else if (ret != 0) {

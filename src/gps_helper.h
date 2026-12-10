@@ -291,6 +291,16 @@ public:
 	 */
 	virtual bool isMovingBase() const { return false; }
 
+	/**
+	 * Stop waiting on the receiver: from now on read() fails without calling the host, and
+	 * configure() and receive() give up their waits and return -1. The host calls this from
+	 * its read callback when it is shutting down, so a driver stuck in a configuration
+	 * sequence returns within one read instead of running out its timeouts.
+	 */
+	void abort() { _aborted = true; }
+
+	bool aborted() const { return _aborted; }
+
 protected:
 
 	/**
@@ -304,6 +314,10 @@ protected:
 	 */
 	int read(uint8_t *buf, int buf_length, int timeout)
 	{
+		if (_aborted) {
+			return -1;
+		}
+
 		memcpy(buf, &timeout, sizeof(timeout));
 		return _callback(GPSCallbackType::readDeviceData, buf, buf_length, _callback_user);
 	}
@@ -412,6 +426,8 @@ protected:
 	float _rate_vel{0.0f};
 
 	uint64_t _interval_rate_start{0};
+
+	bool _aborted{false};
 };
 
 inline bool operator&(GPSHelper::GNSSSystemsMask a, GPSHelper::GNSSSystemsMask b)

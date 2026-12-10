@@ -54,6 +54,13 @@ public:
 	bool reject_disable = false;
 	bool reject_start = false;
 	bool fail_poll_write = false;
+	bool silent = false; // never answers, like a port with nothing attached
+	GPSHelper *abort_driver = nullptr; // aborted from the read callback once abort_at has passed
+	gps_abstime abort_at = 0;
+	unsigned abort_at_read = 0; // when set, abort at this read instead of at abort_at
+	unsigned reads = 0;
+	gps_abstime aborted_at = 0;
+	unsigned reads_after_abort = 0;
 	size_t read_chunk = 7; // Exercise packet fragmentation through the real parser.
 	unsigned polls = 0;
 	unsigned starts = 0;
@@ -134,6 +141,10 @@ private:
 		const Bytes payload(bytes.begin() + 6, bytes.end() - 2);
 		CHECK(bytes == packet(message, payload)); // Validate outgoing framing/checksum.
 
+		if (silent) {
+			return;
+		}
+
 		if (message == UBX_MSG_MON_VER) {
 			CHECK(payload.empty());
 			Bytes version(70, 0);
@@ -195,6 +206,20 @@ private:
 	int handle(GPSCallbackType type, void *data, int size)
 	{
 		if (type == GPSCallbackType::readDeviceData) {
+			++reads;
+
+			if (abort_driver) {
+				if (abort_driver->aborted()) {
+					++reads_after_abort;
+
+				} else if (abort_at_read != 0 ? reads >= abort_at_read : gps_test_time >= abort_at) {
+					// What the host does when it is shutting down
+					abort_driver->abort();
+					aborted_at = gps_test_time;
+					return -1;
+				}
+			}
+
 			int timeout;
 			memcpy(&timeout, data, sizeof(timeout));
 			CHECK(timeout >= 0);
@@ -217,6 +242,11 @@ private:
 		}
 
 		if (type == GPSCallbackType::writeDeviceData) {
+			if (abort_driver && abort_driver->aborted()) {
+				// A driver may still send what it would have sent next; nothing answers it.
+				return size;
+			}
+
 			const auto *bytes = static_cast<const uint8_t *>(data);
 
 			if (fail_poll_write && outgoing.empty() && size >= 4
@@ -256,9 +286,8 @@ struct Fixture {
 		driver.setSurveyInSpecs(12500, 60);
 	}
 
-	int configure()
+	int configure(unsigned baudrate = 115200)
 	{
-		unsigned baudrate = 115200;
 		GPSHelper::GPSConfig config{};
 		config.output_mode = GPSHelper::OutputMode::RTCM;
 		return driver.configure(baudrate, config);
@@ -334,6 +363,69 @@ int main()
 				Fixture f;
 				f.receiver.replies = {SurveyReply::bad_length, SurveyReply::stopped};
 				f.success(2);
+			}
+		},
+		{
+			"silent-port-outlasts-a-stop-timeout", [] {
+				// Why the host needs abort(): a full baud rate scan with nothing attached takes
+				// longer than PX4 waits for a module to stop.
+				Fixture f;
+				f.receiver.silent = true;
+				CHECK(f.configure(0) < 0);
+				CHECK(gps_test_time > 5000000);
+			}
+		},
+		{
+			"abort-ends-configure", [] {
+				Fixture f;
+				f.receiver.silent = true;
+				f.receiver.abort_driver = &f.driver;
+				f.receiver.abort_at = 1000000;
+				CHECK(f.configure(0) < 0);
+				CHECK(f.driver.aborted());
+				CHECK(!f.driver.receiverReady());
+				CHECK(gps_test_time == f.receiver.aborted_at);
+				CHECK(f.driver.receive(1000) < 0);
+				CHECK(gps_test_time == f.receiver.aborted_at);
+				CHECK(f.receiver.reads_after_abort == 0);
+			}
+		},
+		{
+			"abort-ends-receive", [] {
+				Fixture f;
+				f.success(1);
+				f.receiver.abort_driver = &f.driver;
+				f.receiver.abort_at = gps_test_time;
+				CHECK(f.driver.receive(1000) < 0);
+				CHECK(gps_test_time == f.receiver.aborted_at);
+				CHECK(f.receiver.reads_after_abort == 0);
+			}
+		},
+		{
+			"abort-at-every-read-of-configure", [] {
+				// Every wait in configure() has to end on abort. One that doesn't spins on the
+				// failed reads with the test clock stopped, and the test times out.
+				unsigned total_reads = 0;
+
+				{
+					Fixture f;
+					f.receiver.replies = {SurveyReply::active, SurveyReply::stopped};
+					f.success(2);
+					total_reads = f.receiver.reads;
+				}
+
+				CHECK(total_reads > 1);
+
+				for (unsigned read = 1; read <= total_reads; ++read)
+				{
+					Fixture f;
+					f.receiver.replies = {SurveyReply::active, SurveyReply::stopped};
+					f.receiver.abort_driver = &f.driver;
+					f.receiver.abort_at_read = read;
+					CHECK(f.configure() < 0);
+					CHECK(!f.driver.receiverReady());
+					CHECK(f.receiver.reads_after_abort == 0);
+				}
 			}
 		},
 		{"active-timeout", [] { Fixture f; f.receiver.replies = {SurveyReply::active}; f.timeout(); }},
