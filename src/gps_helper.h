@@ -223,6 +223,9 @@ public:
 		GNSSSystemsMask gnss_systems;
 		InterfaceProtocolsMask interface_protocols;
 		bool cfg_wipe;
+		// Start from the configuration the receiver has at power-on. A board reboot doesn't power-cycle the
+		// receiver, so whatever an earlier boot set (an output since switched off, say) is still in effect.
+		bool cfg_reload;
 	};
 
 

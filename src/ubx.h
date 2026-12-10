@@ -421,7 +421,7 @@
 #define UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE1230_I2C  0x20910303
 #define UBX_CFG_KEY_MSGOUT_UBX_NAV_TIMEGPS_I2C	 0x20910047
 
-#define UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1 0x2091038c
+#define UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_I2C   0x2091038b
 
 #define UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE4072_0_UART1  0x209102ff
 #define UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE4072_1_UART1  0x20910382
@@ -1337,6 +1337,13 @@ private:
 	 * @return 0 on ACK, <0 if sending failed or no ACK was received
 	 */
 	int sendCfgValsetAcked(bool report_ack_error = true);
+
+	/**
+	 * Rebuild the receiver's configuration from its non-volatile layers (CFG-CFG load), optionally deleting
+	 * them first (wipe)
+	 * @return true if the receiver acknowledged
+	 */
+	bool loadConfig(bool wipe_nonvolatile);
 
 	/**
 	 * Start or restart the survey-in procees. This is only used in RTCM ouput mode.

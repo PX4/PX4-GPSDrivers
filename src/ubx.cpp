@@ -127,6 +127,7 @@ GPSDriverUBX::~GPSDriverUBX()
 int
 GPSDriverUBX::configure(unsigned &baudrate, const GPSConfig &config)
 {
+	const unsigned requested_baudrate = baudrate;
 	_configured = false;
 	_output_mode = config.output_mode;
 
@@ -174,20 +175,8 @@ GPSDriverUBX::configure(unsigned &baudrate, const GPSConfig &config)
 			receive(20);
 			decodeInit();
 
-			if (config.cfg_wipe) {
-				/* Send a CFG-CFG message to wipe the FLASH and reload a clean config */
-				memset(&_buf.payload_tx_cfg_cfg, 0, sizeof(_buf.payload_tx_cfg_cfg));
-				_buf.payload_tx_cfg_cfg.clearMask = 0xFFFFFFFF;
-				_buf.payload_tx_cfg_cfg.loadMask = 0xFFFFFFFF;
-				_buf.payload_tx_cfg_cfg.deviceMask = UBX_TX_CFG_CFG_DEVICE_ALL;
-
-				if (!sendMessage(UBX_MSG_CFG_CFG, (uint8_t *)&_buf, sizeof(_buf.payload_tx_cfg_cfg))) {
-					continue;
-				}
-
-				if (waitForAck(UBX_MSG_CFG_CFG, 2000, true) < 0) {
-					continue;
-				}
+			if (config.cfg_wipe && !loadConfig(true)) {
+				continue;
 			}
 
 			// try CFG-VALSET: if we get an ACK we know we can use protocol version 27+
@@ -294,22 +283,21 @@ GPSDriverUBX::configure(unsigned &baudrate, const GPSConfig &config)
 			return -1;	// connection and/or baudrate detection failed
 		}
 
+		if (config.cfg_reload && !config.cfg_wipe && _proto_ver_27_or_higher) {
+			// The receiver answers, so rebuild its configuration as at power-on. That restores its saved baudrate
+			// as well, so it is found again from the start.
+			loadConfig(false);
+
+			GPSConfig reloaded = config;
+			reloaded.cfg_reload = false;
+			baudrate = requested_baudrate;
+			return configure(baudrate, reloaded);
+		}
+
 	} else if (_interface == Interface::SPI) {
 
-		if (config.cfg_wipe) {
-			/* Send a CFG-CFG message to wipe the FLASH and reload a clean config */
-			memset(&_buf.payload_tx_cfg_cfg, 0, sizeof(_buf.payload_tx_cfg_cfg));
-			_buf.payload_tx_cfg_cfg.clearMask = 0xFFFFFFFF;
-			_buf.payload_tx_cfg_cfg.loadMask = 0xFFFFFFFF;
-			_buf.payload_tx_cfg_cfg.deviceMask = UBX_TX_CFG_CFG_DEVICE_ALL;
-
-			if (!sendMessage(UBX_MSG_CFG_CFG, (uint8_t *)&_buf, sizeof(_buf.payload_tx_cfg_cfg))) {
-				return -1;
-			}
-
-			if (waitForAck(UBX_MSG_CFG_CFG, 2000, true) < 0) {
-				return -1;
-			}
+		if ((config.cfg_wipe || config.cfg_reload) && !loadConfig(config.cfg_wipe)) {
+			return -1;
 		}
 
 		// try CFG-VALSET: if we get an ACK we know we can use protocol version 27+
@@ -1398,13 +1386,14 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 
 #if defined(CONFIG_GPS_UBX_SPAN)
 
-	// UBX_MSG_MON_SPAN
 	if (_spectrum_analyzer) {
-		UBX_DEBUG("Configuration spectrum analyzer");
+		// on the driver's own port, in a VALSET of its own since not every receiver has MON-SPAN
 		initCfgValset();
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 1);
+		cfgValsetPort(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_I2C, 1);
 
-		sendCfgValsetAcked(true);
+		if (sendCfgValsetAcked(false) < 0) {
+			UBX_DEBUG("UBX-MON-SPAN not supported by this receiver");
+		}
 	}
 
 #endif
@@ -1446,6 +1435,24 @@ void GPSDriverUBX::initCfgValset()
 bool GPSDriverUBX::sendCfgValset()
 {
 	return sendMessage(UBX_MSG_CFG_VALSET, _tx_cfg_valset_buf, _tx_cfg_valset_size);
+}
+
+bool GPSDriverUBX::loadConfig(bool wipe_nonvolatile)
+{
+	// With any load bit set the receiver discards its current (RAM) configuration and rebuilds it from the
+	// non-volatile layers and its defaults, as at power-on; with any clear bit set it first deletes the
+	// non-volatile configuration.
+	memset(&_buf.payload_tx_cfg_cfg, 0, sizeof(_buf.payload_tx_cfg_cfg));
+	_buf.payload_tx_cfg_cfg.clearMask = wipe_nonvolatile ? 0xFFFFFFFF : 0;
+	_buf.payload_tx_cfg_cfg.loadMask = 0xFFFFFFFF;
+	_buf.payload_tx_cfg_cfg.deviceMask = UBX_TX_CFG_CFG_DEVICE_ALL;
+
+	if (!sendMessage(UBX_MSG_CFG_CFG, (uint8_t *)&_buf, sizeof(_buf.payload_tx_cfg_cfg))) {
+		return false;
+	}
+
+	// a reload can switch the receiver to its saved baudrate before the ACK is out, so only a wipe reports a missing one
+	return waitForAck(UBX_MSG_CFG_CFG, 2000, wipe_nonvolatile) >= 0;
 }
 
 int GPSDriverUBX::sendCfgValsetAcked(bool report_ack_error)
