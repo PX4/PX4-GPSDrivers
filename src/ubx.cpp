@@ -1662,14 +1662,14 @@ int GPSDriverUBX::restartSurveyIn()
 		_survey_in_stopped = false;
 		const gps_abstime stop_deadline = gps_absolute_time() + 3000000;
 
-		while (!_survey_in_stopped && gps_absolute_time() < stop_deadline) {
+		while (!_survey_in_stopped && !aborted() && gps_absolute_time() < stop_deadline) {
 			if (!sendMessage(UBX_MSG_NAV_SVIN, nullptr, 0)) {
 				return -1;
 			}
 
 			const gps_abstime poll_deadline = gps_absolute_time() + 100000;
 
-			while (!_survey_in_stopped && gps_absolute_time() < poll_deadline) {
+			while (!_survey_in_stopped && !aborted() && gps_absolute_time() < poll_deadline) {
 				receive(100);
 			}
 		}
