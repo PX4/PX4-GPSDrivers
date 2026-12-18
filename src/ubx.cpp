@@ -2353,6 +2353,17 @@ static uint8_t scaleAzimuth(int16_t azim_deg)
 	return static_cast<uint8_t>(clamped * 255 / 360);
 }
 
+static uint8_t satelliteElevation(int8_t elev_deg)
+{
+	// The receiver reports an elevation outside +/-90, usually -91, until it knows where the satellite is
+	if (elev_deg < -90 || elev_deg > 90) {
+		return UINT8_MAX;
+	}
+
+	// The field is unsigned, so a satellite below the horizon is reported on it
+	return elev_deg < 0 ? 0 : static_cast<uint8_t>(elev_deg);
+}
+
 int	// -1 = error, 0 = ok, 1 = payload completed
 GPSDriverUBX::payloadRxAddNavSat(const uint8_t b)
 {
@@ -2446,9 +2457,7 @@ GPSDriverUBX::payloadRxAddNavSat(const uint8_t b)
 				_satellite_info->svid[sat_index]	  = svinfo_svid;
 				// NAV-SAT flags: bits 2..0 qualityInd, bit 3 svUsed
 				_satellite_info->used[sat_index]	  = static_cast<uint8_t>((_buf.payload_rx_nav_sat_part2.flags >> 3) & 0x01);
-				// TODO: elev is signed on the wire but unsigned in satellite_info, so negatives wrap.
-				// Needs SatelliteInfo.msg to carry signed angles and an unknown marker.
-				_satellite_info->elevation[sat_index] = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.elev);
+				_satellite_info->elevation[sat_index] = satelliteElevation(_buf.payload_rx_nav_sat_part2.elev);
 				_satellite_info->azimuth[sat_index]	  = scaleAzimuth(_buf.payload_rx_nav_sat_part2.azim);
 				_satellite_info->snr[sat_index]		  = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.cno);
 				_satellite_info->prn[sat_index]		  = svinfo_svid;
@@ -2507,8 +2516,7 @@ GPSDriverUBX::payloadRxAddNavSvinfo(const uint8_t b)
 				_satellite_info->svid[sat_index]      = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.svid);
 				// NAV-SVINFO flags: bit 0 svUsed
 				_satellite_info->used[sat_index]      = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.flags & 0x01);
-				// TODO: same elev wrap as NAV-SAT above
-				_satellite_info->elevation[sat_index] = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.elev);
+				_satellite_info->elevation[sat_index] = satelliteElevation(_buf.payload_rx_nav_svinfo_part2.elev);
 				_satellite_info->azimuth[sat_index]   = scaleAzimuth(_buf.payload_rx_nav_svinfo_part2.azim);
 				_satellite_info->snr[sat_index]       = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.cno);
 				_satellite_info->prn[sat_index]       = static_cast<uint8_t>(_buf.payload_rx_nav_svinfo_part2.svid);

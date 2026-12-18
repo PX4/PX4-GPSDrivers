@@ -104,6 +104,7 @@ public:
 		uint8_t gnss_id;
 		uint8_t sv_id;
 		int16_t azimuth = 0;
+		int8_t elevation = 0;
 	};
 
 	// NAV-SAT: 8-byte header with numSvs at offset 5, then 12 bytes per satellite.
@@ -118,6 +119,7 @@ public:
 			Bytes satellite(12, 0);
 			satellite[0] = sat.gnss_id;
 			satellite[1] = sat.sv_id;
+			satellite[3] = uint8_t(sat.elevation);
 			satellite[4] = uint8_t(uint16_t(sat.azimuth));
 			satellite[5] = uint8_t(uint16_t(sat.azimuth) >> 8);
 			payload.insert(payload.end(), satellite.begin(), satellite.end());
@@ -513,6 +515,19 @@ int main()
 				const std::vector<uint8_t> expected{0, 0, 0, 127, 255, 255, 255, 255};
 				CHECK(f.satellite_info.count == expected.size());
 				CHECK(std::equal(expected.begin(), expected.end(), f.satellite_info.azimuth));
+			}
+		},
+		{
+			"nav-sat-elevation-unknown-and-below-horizon", [] {
+				Fixture f;
+				f.success(1);
+				// Anything outside +/-90 is unknown, and a satellite below the horizon is reported on it.
+				f.receiver.satellites({{0, 1, 0, -128}, {0, 2, 0, -91}, {0, 3, 0, -90}, {0, 4, 0, -1},
+					{0, 5, 0, 0}, {0, 6, 0, 45}, {0, 7, 0, 90}, {0, 8, 0, 91}});
+				f.driver.receive(100);
+				const std::vector<uint8_t> expected{255, 255, 0, 0, 0, 45, 90, 255};
+				CHECK(f.satellite_info.count == expected.size());
+				CHECK(std::equal(expected.begin(), expected.end(), f.satellite_info.elevation));
 			}
 		},
 	};
