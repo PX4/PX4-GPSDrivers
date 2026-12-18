@@ -2448,7 +2448,6 @@ GPSDriverUBX::payloadRxAddNavSat(const uint8_t b)
 				_satellite_info->used[sat_index]	  = static_cast<uint8_t>((_buf.payload_rx_nav_sat_part2.flags >> 3) & 0x01);
 				// TODO: elev is signed on the wire but unsigned in satellite_info, so negatives wrap.
 				// Needs SatelliteInfo.msg to carry signed angles and an unknown marker.
-				// Its elevation comment is inverted too.
 				_satellite_info->elevation[sat_index] = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.elev);
 				_satellite_info->azimuth[sat_index]	  = scaleAzimuth(_buf.payload_rx_nav_sat_part2.azim);
 				_satellite_info->snr[sat_index]		  = static_cast<uint8_t>(_buf.payload_rx_nav_sat_part2.cno);
