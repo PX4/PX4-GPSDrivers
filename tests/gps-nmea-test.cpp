@@ -112,8 +112,13 @@ struct Fixture {
 
 		unsigned count = 0;
 
-		while (driver.receive(100) > 0) {
-			++count;
+		int result;
+
+		while ((result = driver.receive(100)) > 0) {
+			// Other bits only say that the link is alive or that satellite info arrived
+			if (result & 1) {
+				++count;
+			}
 		}
 
 		CHECK(receiver.incoming.empty());
