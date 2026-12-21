@@ -125,6 +125,7 @@ private:
 	bool _FIX_received{false};
 	bool _DOP_received{false};
 	bool _VEL_received{false};
+	gps_abstime _vel_received_last{0};
 	bool _EPH_received{false};
 
 	NMEADecodeState _decode_state{NMEADecodeState::uninit};

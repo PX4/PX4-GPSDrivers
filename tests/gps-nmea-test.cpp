@@ -170,6 +170,28 @@ int main()
 				CHECK(f.reports({gga("235959.50"), vtg(), gga(""), vtg()}) == 1);
 			}
 		},
+		{
+			"position-uses-recent-velocity", [] {
+				Fixture f;
+				CHECK(f.reports({gga("120000.00"), vtg()}) == 1);
+				// Next epoch has a new position but no velocity sentence yet.
+				CHECK(f.reports({gga("120000.50")}) == 1);
+			}
+		},
+		{
+			"position-is-not-reported-before-any-velocity", [] {
+				Fixture f;
+				CHECK(f.reports({gga("120000.00")}) == 0);
+			}
+		},
+		{
+			"recent-velocity-expires", [] {
+				Fixture f;
+				CHECK(f.reports({gga("120000.00"), vtg()}) == 1);
+				gps_test_time += 500000;
+				CHECK(f.reports({gga("120000.50")}) == 0);
+			}
+		},
 	};
 
 	int failures = 0;

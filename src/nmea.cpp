@@ -64,6 +64,11 @@
 #define NMEA_WARN(...)         {GPS_WARN(__VA_ARGS__);}
 #define NMEA_DEBUG(...)        {/*GPS_WARN(__VA_ARGS__);*/}
 
+// A position sentence may arrive without a new velocity sentence in the same
+// epoch. Keep the last velocity valid for this long so the position can still
+// be published.
+static constexpr gps_abstime kVelocityMaxAgeUs = 400000;
+
 GPSDriverNMEA::GPSDriverNMEA(GPSCallbackPtr callback, void *callback_user,
 			     sensor_gnss_s *gps_position,
 			     satellite_info_s *satellite_info) :
@@ -520,6 +525,7 @@ int GPSDriverNMEA::handleMessage(int len)
 			if (!_VEL_received && utc_valid && isNewEpoch(utc_time, _last_VEL_timeUTC)) {
 				_last_VEL_timeUTC = utc_time;
 				_VEL_received = true;
+				_vel_received_last = gps_absolute_time();
 				_rate_count_vel++;
 			}
 		}
@@ -830,6 +836,8 @@ int GPSDriverNMEA::handleMessage(int len)
 				_rate_count_vel++;
 			}
 
+			_vel_received_last = gps_absolute_time();
+
 			_gps_position->course = track_rad;
 		}
 
@@ -848,11 +856,15 @@ int GPSDriverNMEA::handleMessage(int len)
 		_gps_position->satellites_used = MAX(_sat_num_gns, _sat_num_gsv);
 	}
 
-	if (_VEL_received && _POS_received) {
+	if (_POS_received && (_VEL_received
+			      || (_vel_received_last != 0 && gps_absolute_time() - _vel_received_last < kVelocityMaxAgeUs))) {
 		_gps_position->timestamp_time_relative = (int32_t)(_last_timestamp_time - _gps_position->timestamp);
 		ret |= 1;
-		_VEL_received = false;
 		_POS_received = false;
+
+		if (_VEL_received) {
+			_VEL_received = false;
+		}
 	}
 
 	if (recognized && ret == 0) {
@@ -937,6 +949,7 @@ int GPSDriverNMEA::receive(unsigned timeout)
 
 					_gps_position->vel_ned_valid = true;
 					_VEL_received = true;
+					_vel_received_last = gps_absolute_time();
 					_rate_count_vel++;
 
 					// We don't specifically publish this but it's just added with the next position
