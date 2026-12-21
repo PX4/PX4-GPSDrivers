@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -68,6 +69,10 @@ public:
 	unsigned rtcm_enables = 0;
 	std::vector<uint32_t> modes;
 	std::map<uint32_t, uint32_t> start_settings;
+	std::string hardware = "00190000";
+	std::string module = "MOD=ZED-F9P";
+	std::set<uint32_t> unknown_keys; // a VALSET holding any of these is rejected whole
+	std::map<uint32_t, uint32_t> applied;
 	gps_abstime disabled_at = 0;
 	gps_abstime started_at = 0;
 
@@ -151,8 +156,8 @@ private:
 			CHECK(payload.empty());
 			Bytes version(70, 0);
 			memcpy(version.data(), "HPG 1.32", 8);
-			memcpy(version.data() + 30, "00190000", 8);
-			memcpy(version.data() + 40, "MOD=ZED-F9P", 11);
+			memcpy(version.data() + 30, hardware.data(), hardware.size());
+			memcpy(version.data() + 40, module.data(), module.size());
 			queue(packet(message, version));
 			return;
 		}
@@ -197,8 +202,20 @@ private:
 			}
 		}
 
-		if (settings[UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE1005_I2C + 1] == 1) {
+		const auto rtcm = settings.find(UBX_CFG_KEY_MSGOUT_RTCM_3X_TYPE1005_I2C + 1);
+
+		if (rtcm != settings.end() && rtcm->second == 1) {
 			++rtcm_enables;
+		}
+
+		for (const auto &setting : settings) {
+			reject |= unknown_keys.count(setting.first) != 0;
+		}
+
+		if (!reject) {
+			for (const auto &setting : settings) {
+				applied[setting.first] = setting.second;
+			}
 		}
 
 		queue(packet(reject ? UBX_MSG_ACK_NAK : UBX_MSG_ACK_ACK,
@@ -323,6 +340,32 @@ struct Fixture {
 		CHECK(receiver.rtcm_enables == 0);
 	}
 };
+
+// What the receiver ends up with for host corrections and Galileo HAS on a ZED-X20P whose firmware lacks
+// `unknown_keys`. Both start as u-center can leave them, opposite to what the mode needs.
+static void galileoHas(GPSDriverUBX::UBXMode mode, const std::set<uint32_t> &unknown_keys, uint32_t host, uint32_t has)
+{
+	const bool has_mode = mode == GPSDriverUBX::UBXMode::GalileoHAS;
+	Receiver receiver;
+	receiver.hardware = "000B0000";
+	receiver.module = "MOD=ZED-X20P";
+	receiver.unknown_keys = unknown_keys;
+	receiver.applied[UBX_CFG_KEY_NAVCOR_ENABLE_HOST] = has_mode;
+	receiver.applied[UBX_CFG_KEY_NAVCOR_ENABLE_GAL_HAS] = !has_mode;
+	sensor_gnss_s position{};
+	GPSDriverUBX::Settings settings{};
+	settings.mode = mode;
+	gps_test_time = 0;
+	GPSDriverUBX driver{GPSHelper::Interface::UART, Receiver::callback, &receiver, &position, nullptr, settings};
+	GPSHelper::GPSConfig config{};
+	config.output_mode = GPSHelper::OutputMode::GPS;
+	unsigned baudrate = 115200;
+
+	CHECK(driver.configure(baudrate, config) == 0);
+	CHECK(driver.receiverReady());
+	CHECK(receiver.applied[UBX_CFG_KEY_NAVCOR_ENABLE_HOST] == host);
+	CHECK(receiver.applied[UBX_CFG_KEY_NAVCOR_ENABLE_GAL_HAS] == has);
+}
 
 int main()
 {
@@ -490,6 +533,26 @@ int main()
 				CHECK(f.receiver.modes == std::vector<uint32_t>({2}));
 				CHECK(f.receiver.polls == 0 && f.receiver.starts == 0);
 				CHECK(f.receiver.rtcm_enables == 1);
+			}
+		},
+		{
+			"galileo-has-hpg-2.10", [] {
+				galileoHas(GPSDriverUBX::UBXMode::GalileoHAS, {}, 0, 1);
+				galileoHas(GPSDriverUBX::UBXMode::Normal, {}, 1, 0);
+			}
+		},
+		{
+			"galileo-has-hpg-2.11-has-no-host-switch", [] {
+				const std::set<uint32_t> unknown{UBX_CFG_KEY_NAVCOR_ENABLE_HOST};
+				galileoHas(GPSDriverUBX::UBXMode::GalileoHAS, unknown, 1, 1);
+				galileoHas(GPSDriverUBX::UBXMode::Normal, unknown, 0, 0);
+			}
+		},
+		{
+			"galileo-has-unsupported-keeps-host-corrections", [] {
+				galileoHas(GPSDriverUBX::UBXMode::GalileoHAS, {UBX_CFG_KEY_NAVCOR_ENABLE_GAL_HAS}, 1, 0);
+				galileoHas(GPSDriverUBX::UBXMode::GalileoHAS,
+				{UBX_CFG_KEY_NAVCOR_ENABLE_HOST, UBX_CFG_KEY_NAVCOR_ENABLE_GAL_HAS}, 1, 0);
 			}
 		},
 		{

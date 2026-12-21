@@ -1098,25 +1098,29 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 			}
 		}
 
-		// Galileo HAS (HPG 2.10+) is only processed while host corrections are off, so the pair is
-		// written together and every other mode restores host input: a HOST=0 left behind by
-		// u-center would silently discard RTCM. Absent before 2.10, so a NAK must not abort config.
+		// HPG 2.10 processes Galileo HAS only while host corrections are off. HPG 2.11 removed that switch and
+		// uses HAS whenever no host corrections arrive. The receiver rejects a VALSET whole over one unknown
+		// key, so the two go out separately, and a NAK on either must not abort config. Host input is
+		// switched back on whenever HAS isn't running: a HOST=0 left behind by u-center would silently
+		// discard RTCM.
 		const bool use_has = (_mode == UBXMode::GalileoHAS);
 		initCfgValset();
-		cfgValset<uint8_t>(UBX_CFG_KEY_NAVCOR_ENABLE_HOST, use_has ? 0 : 1);
 		cfgValset<uint8_t>(UBX_CFG_KEY_NAVCOR_ENABLE_GAL_HAS, use_has ? 1 : 0);
+		const bool has_enabled = (sendCfgValsetAcked(false) == 0) && use_has;
 
-		if (sendCfgValsetAcked(false) < 0) {
-			if (use_has) {
-				UBX_WARN("Galileo HAS not supported by this receiver (needs HPG 2.10)");
-			}
+		initCfgValset();
+		cfgValset<uint8_t>(UBX_CFG_KEY_NAVCOR_ENABLE_HOST, has_enabled ? 0 : 1);
+		const bool host_switch_supported = (sendCfgValsetAcked(false) == 0);
 
-		} else if (use_has) {
+		if (has_enabled) {
 			// TODO: nothing reports whether HAS corrections are actually applied beyond carrSoln
 			// going float; RXM-COR with protocol 5 is the signal, and corrections_protocol carries
-			// it. HAS and OSNMA are mutually exclusive on HPG 2.10, so an OSNMA option has to
-			// refuse this mode.
-			GPS_INFO("Galileo HAS enabled, host corrections disabled");
+			// it. HAS and OSNMA are mutually exclusive, so an OSNMA option has to refuse this mode.
+			GPS_INFO("Galileo HAS enabled, %s", host_switch_supported ? "host corrections disabled" :
+				 "used when no host corrections arrive");
+
+		} else if (use_has) {
+			UBX_WARN("Galileo HAS not supported by this receiver (needs HPG 2.10)");
 		}
 
 	} else if (_mode == UBXMode::GalileoHAS) {
