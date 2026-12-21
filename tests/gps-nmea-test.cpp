@@ -185,11 +185,31 @@ int main()
 			}
 		},
 		{
-			"recent-velocity-expires", [] {
+			"position-continues-while-velocity-is-delayed", [] {
 				Fixture f;
 				CHECK(f.reports({gga("120000.00"), vtg()}) == 1);
-				gps_test_time += 500000;
+				// Several position epochs arrive before the next velocity sentence.
+				CHECK(f.reports({gga("120000.10"), gga("120000.20"), gga("120000.30")}) == 3);
+			}
+		},
+		{
+			"position-uses-last-velocity-after-velocity-gap", [] {
+				Fixture f;
+				CHECK(f.reports({gga("120000.00"), vtg()}) == 1);
+				gps_test_time += 2000000;
+				// A delayed velocity sentence must not block position updates.
+				CHECK(f.reports({gga("120000.50")}) == 1);
+				CHECK(f.position.vel_ned_valid);
+			}
+		},
+		{
+			"position-timestamp-is-not-frozen-while-waiting-for-velocity", [] {
+				Fixture f;
+				CHECK(f.reports({gga("120000.00")}) == 0);
+				const gps_abstime first_timestamp = f.position.timestamp;
 				CHECK(f.reports({gga("120000.50")}) == 0);
+				CHECK(f.position.timestamp > first_timestamp);
+				CHECK(f.reports({vtg()}) == 1);
 			}
 		},
 	};
