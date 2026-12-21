@@ -193,12 +193,16 @@ int main()
 			}
 		},
 		{
-			"position-uses-last-velocity-after-velocity-gap", [] {
+			"stale-velocity-expires-and-recovers-with-latest-timestamp", [] {
 				Fixture f;
 				CHECK(f.reports({gga("120000.00"), vtg()}) == 1);
 				gps_test_time += 2000000;
-				// A delayed velocity sentence must not block position updates.
-				CHECK(f.reports({gga("120000.50")}) == 1);
+				// Stale velocity is not reused indefinitely.
+				CHECK(f.reports({gga("120000.50")}) == 0);
+				const gps_abstime latest_position_timestamp = f.position.timestamp;
+				// When velocity resumes, publish the latest position epoch, not an old timestamp.
+				CHECK(f.reports({vtg()}) == 1);
+				CHECK(f.position.timestamp == latest_position_timestamp);
 				CHECK(f.position.vel_ned_valid);
 			}
 		},

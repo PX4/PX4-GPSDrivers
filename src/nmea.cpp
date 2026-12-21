@@ -852,10 +852,14 @@ int GPSDriverNMEA::handleMessage(int len)
 		_gps_position->satellites_used = MAX(_sat_num_gns, _sat_num_gsv);
 	}
 
-	// A position sentence does not have to be accompanied by a velocity sentence in
-	// the same epoch. Once velocity has been received, continue publishing updates
-	// with the latest velocity so a delayed velocity sentence cannot stall position.
-	if (_POS_received && (_VEL_received || _vel_received_last != 0)) {
+	// A position sentence may arrive without a new velocity sentence in the same
+	// epoch. Keep the last velocity usable for a short window so the position can
+	// still be published, then let the GNSS sample go stale instead of reusing an
+	// old velocity indefinitely.
+	static constexpr gps_abstime kVelocityMaxAgeUs = 400000;
+
+	if (_POS_received && (_VEL_received
+			      || (_vel_received_last != 0 && gps_absolute_time() - _vel_received_last < kVelocityMaxAgeUs))) {
 		_gps_position->timestamp_time_relative = (int32_t)(_last_timestamp_time - _gps_position->timestamp);
 		ret |= 1;
 		_POS_received = false;
