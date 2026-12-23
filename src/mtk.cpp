@@ -249,23 +249,29 @@ GPSDriverMTK::handleMessage(gps_mtk_packet_t &packet)
 	_gps_position->course = ((float)packet.heading) * M_DEG_TO_RAD_F * 1e-2f; //from deg *100 to rad
 	_gps_position->satellites_used = packet.satellites;
 
-	/* convert time and date information to unix timestamp */
-	struct tm timeinfo = {};
-	uint32_t timeinfo_conversion_temp;
+	/* convert time (hhmmssmmm) and date (ddmmyy) information to unix timestamp */
+	const uint32_t day = packet.date / 10000;
+	const uint32_t month = packet.date / 100 % 100;
+	const uint32_t year = packet.date % 100;
+	const uint32_t hour = packet.utc_time / 10000000;
+	const uint32_t minute = packet.utc_time / 100000 % 100;
+	const uint32_t second = packet.utc_time / 1000 % 100;
+	const uint32_t millisecond = packet.utc_time % 1000;
 
-	timeinfo.tm_mday = packet.date / 10000;
-	timeinfo_conversion_temp = packet.date - timeinfo.tm_mday * 10000;
-	timeinfo.tm_mon = (timeinfo_conversion_temp / 100) - 1;
-	timeinfo.tm_year = (timeinfo_conversion_temp - (timeinfo.tm_mon + 1) * 100) + 100;
+	_gps_position->time_utc_usec = 0;
 
-	timeinfo.tm_hour = (packet.utc_time / 10000000);
-	timeinfo_conversion_temp = packet.utc_time - timeinfo.tm_hour * 10000000;
-	timeinfo.tm_min = timeinfo_conversion_temp / 100000;
-	timeinfo_conversion_temp -= timeinfo.tm_min * 100000;
-	timeinfo.tm_sec = timeinfo_conversion_temp / 1000;
-	timeinfo_conversion_temp -= timeinfo.tm_sec * 1000;
+	// Do not set the system clock from a corrupt date or time
+	if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && hour < 24 && minute < 60 && second <= 60) {
+		struct tm timeinfo = {};
+		timeinfo.tm_mday = day;
+		timeinfo.tm_mon = month - 1;
+		timeinfo.tm_year = year + 100;
+		timeinfo.tm_hour = hour;
+		timeinfo.tm_min = minute;
+		timeinfo.tm_sec = second;
 
-	_gps_position->time_utc_usec = timeFromUtc(timeinfo, timeinfo_conversion_temp * 1000000);
+		_gps_position->time_utc_usec = timeFromUtc(timeinfo, millisecond * 1000000);
+	}
 
 	_gps_position->timestamp = gps_absolute_time();
 	_gps_position->timestamp_time_relative = 0;

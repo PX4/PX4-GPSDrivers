@@ -64,3 +64,16 @@ target_compile_definitions(gps-nmea-test PRIVATE
 target_compile_options(gps-nmea-test PRIVATE -Wall -Wextra)
 add_test(NAME GPSNmeaEpoch COMMAND gps-nmea-test)
 set_tests_properties(GPSNmeaEpoch PROPERTIES TIMEOUT 10)
+
+add_executable(gps-mtk-test
+    gps-mtk-test.cpp
+    ${gps_driver_source_dir}/mtk.cpp
+    ${gps_driver_source_dir}/gps_helper.cpp
+)
+target_include_directories(gps-mtk-test PRIVATE ${gps_driver_source_dir}/)
+target_compile_definitions(gps-mtk-test PRIVATE
+    GPS_DEFINITIONS_HEADER="${CMAKE_CURRENT_SOURCE_DIR}/definitions.h"
+)
+target_compile_options(gps-mtk-test PRIVATE -Wall -Wextra)
+add_test(NAME GPSMtkTime COMMAND gps-mtk-test)
+set_tests_properties(GPSMtkTime PROPERTIES TIMEOUT 10)
