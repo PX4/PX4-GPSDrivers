@@ -64,3 +64,16 @@ target_compile_definitions(gps-nmea-test PRIVATE
 target_compile_options(gps-nmea-test PRIVATE -Wall -Wextra)
 add_test(NAME GPSNmeaEpoch COMMAND gps-nmea-test)
 set_tests_properties(GPSNmeaEpoch PROPERTIES TIMEOUT 10)
+
+add_executable(gps-skytraq-test
+    gps-skytraq-test.cpp
+    ${gps_driver_source_dir}/skytraq.cpp
+    ${gps_driver_source_dir}/gps_helper.cpp
+)
+target_include_directories(gps-skytraq-test PRIVATE ${gps_driver_source_dir}/)
+target_compile_definitions(gps-skytraq-test PRIVATE
+    GPS_DEFINITIONS_HEADER="${CMAKE_CURRENT_SOURCE_DIR}/definitions.h"
+)
+target_compile_options(gps-skytraq-test PRIVATE -Wall -Wextra)
+add_test(NAME GPSSkyTraq COMMAND gps-skytraq-test)
+set_tests_properties(GPSSkyTraq PROPERTIES TIMEOUT 10)
