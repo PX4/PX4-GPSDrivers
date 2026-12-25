@@ -138,6 +138,12 @@ void test_agrica()
 			assert(unicore_parser.agrica().stddev_velocity_north_m_s == 0.021f);
 			assert(unicore_parser.agrica().stddev_velocity_east_m_s == 0.039f);
 			assert(unicore_parser.agrica().stddev_velocity_up_m_s == 0.025f);
+			// The body carries UTC date/time and the header carries GPS ms of week.
+			assert(unicore_parser.agrica().year == 19);
+			assert(unicore_parser.agrica().month == 7);
+			assert(unicore_parser.agrica().day == 26);
+			assert(unicore_parser.agrica().time_valid);
+			assert(unicore_parser.agrica().utc_hhmmss == 61609.0);
 			return;
 		}
 	}

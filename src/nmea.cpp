@@ -55,9 +55,6 @@
 # define M_PI_F 3.14159265358979323846f
 #endif
 
-#ifndef MAX
-#define MAX(X,Y)    ((X) > (Y) ? (X) : (Y))
-#endif
 #define NMEA_UNUSED(x) (void)x;
 
 /**** Warning macros, disable to save memory */
@@ -106,6 +103,108 @@ void GPSDriverNMEA::setTimeUtc(int year, int month, int day, double utc_hhmmss)
 	}
 }
 
+bool GPSDriverNMEA::acceptEpochTime(double utc_hhmmss)
+{
+	if (_epoch.active) {
+		if (isSameEpoch(utc_hhmmss, _epoch.utc_hhmmss)) {
+			return true;
+		}
+
+		if (!isNewEpoch(utc_hhmmss, _epoch.utc_hhmmss)) {
+			// Older or out-of-order sentence belongs to an epoch we already dropped or published.
+			return false;
+		}
+
+		// The time changed before the pending epoch was complete: drop it.
+		warnMissingEpochSentences();
+		_last_epoch_timeUTC = _epoch.utc_hhmmss;
+		_last_epoch_valid = true;
+		resetEpoch();
+
+	} else if (_last_epoch_valid && !isNewEpoch(utc_hhmmss, _last_epoch_timeUTC)) {
+		// Duplicate or older than the last published/dropped epoch.
+		return false;
+	}
+
+	_epoch.active = true;
+	_epoch.utc_hhmmss = utc_hhmmss;
+
+	if (_pending_vtg_valid) {
+		if (gps_absolute_time() - _pending_vtg_time <= kPendingVelocityMaxAgeUs) {
+			applyEpochVelocity(_pending_vtg_speed_ms, _pending_vtg_track_rad, true, VelocityVTG);
+		}
+
+		_pending_vtg_valid = false;
+	}
+
+	return true;
+}
+
+void GPSDriverNMEA::resetEpoch()
+{
+	_epoch = EpochState{};
+}
+
+void GPSDriverNMEA::warnMissingEpochSentences()
+{
+	uint8_t missing = 0;
+
+	if (!_epoch.position_received) {
+		missing |= 1;
+	}
+
+	if (!_epoch.time_received) {
+		missing |= 2;
+	}
+
+	if (!_epoch.velocity_received) {
+		missing |= 4;
+	}
+
+	if (missing & static_cast<uint8_t>(~_missing_sentence_warning_mask)) {
+		NMEA_WARN("NMEA epoch incomplete; required sentences are position (GGA/GLL/GNS),"
+			  " velocity (RMC/VTG) and date/time (RMC/ZDA) at the same rate");
+		_missing_sentence_warning_mask |= missing;
+	}
+}
+
+void GPSDriverNMEA::applyEpochVelocity(float speed_ms, float track_rad, bool valid, VelocitySource source)
+{
+	if (source <= _epoch.velocity_source) {
+		return;
+	}
+
+	_gps_position->course = track_rad;
+	_gps_position->course_accuracy = 0.1f;
+	_gps_position->ground_speed = speed_ms;
+	_gps_position->vel_north = speed_ms * cosf(track_rad);
+	_gps_position->vel_east = speed_ms * sinf(track_rad);
+	_gps_position->vel_ned_valid = valid;
+	_gps_position->speed_accuracy = 0.f;
+
+	if (!_epoch.velocity_received) {
+		_rate_count_vel++;
+	}
+
+	_epoch.velocity_received = true;
+	_epoch.velocity_source = source;
+}
+
+int GPSDriverNMEA::publishEpochIfComplete()
+{
+	if (!(_epoch.active && _epoch.position_received && _epoch.time_received
+	      && _epoch.velocity_received)) {
+		return 0;
+	}
+
+	_gps_position->timestamp_time_relative = (int32_t)(_last_timestamp_time - _gps_position->timestamp);
+	_last_epoch_timeUTC = _epoch.utc_hhmmss;
+	_last_epoch_valid = true;
+	resetEpoch();
+	_pending_vtg_valid = false;
+	return 1;
+}
+
 int GPSDriverNMEA::handleMessage(int len)
 {
 	if (len < 7) {
@@ -122,6 +221,10 @@ int GPSDriverNMEA::handleMessage(int len)
 	int ret = 0;
 	bool recognized = true;
 
+	// Position, velocity and date/time sentences are grouped by UTC epoch. GGA/GLL/GNS
+	// provide position, RMC/VTG provide velocity and RMC/ZDA provide date/time; GGA, RMC and
+	// ZDA/RMC are the common case. GST, GSA and GSV are applied independently and never block
+	// publishing. VTG has no UTC time and is matched to the surrounding burst.
 	if ((memcmp(_rx_buffer + 3, "ZDA,", 4) == 0) && (fieldCount == 6)) {
 		/*
 		UTC day, month, and year, and local time zone offset
@@ -146,7 +249,7 @@ int GPSDriverNMEA::handleMessage(int len)
 		NMEA_UNUSED(local_time_off_hour);
 		NMEA_UNUSED(local_time_off_min);
 
-		nmeaNextField(bufptr, utc_time);
+		const bool utc_valid = nmeaNextField(bufptr, utc_time);
 
 		nmeaNextField(bufptr, day);
 
@@ -158,13 +261,17 @@ int GPSDriverNMEA::handleMessage(int len)
 
 		nmeaNextField(bufptr, local_time_off_min);
 
-		setTimeUtc(year, month, day, utc_time);
-		_last_timestamp_time = gps_absolute_time();
-		_TIME_received = true;
+		if (utc_valid && !_epoch.time_received
+		    && (year > 0) && (month >= 1) && (month <= 12) && (day >= 1) && (day <= 31)
+		    && acceptEpochTime(utc_time)) {
+			setTimeUtc(year, month, day, utc_time);
+			_last_timestamp_time = gps_absolute_time();
+			_epoch.time_received = true;
+		}
 
 	} else if ((memcmp(_rx_buffer + 3, "GLL,", 4) == 0) && (fieldCount >= 7)) {
 		/*
-		  Latitude and Londitude data
+		  Latitude and Longitude data
 		  Example:
 		  $xxGLL,Lat,N/S,long,E/W,timestamp,A/V data validity,A/V mode indicator
 		  $GNGLL,3150.712345,N,11711.912345,E,062735.00,A,A*76
@@ -194,18 +301,119 @@ int GPSDriverNMEA::handleMessage(int len)
 			lon = -lon;
 		}
 
-
-		/* only update the values if they are valid */
-		if (dvalid == 'A' && modeind == 'A') {
-			_gps_position->longitude = nmeaToDegrees(lon);
-			_gps_position->latitude = nmeaToDegrees(lat);
-
-			if (!_POS_received && utc_valid && isNewEpoch(utc_time, _last_POS_timeUTC)) {
-				_last_POS_timeUTC = utc_time;
-				_POS_received = true;
+		if (dvalid == 'A' && modeind == 'A' && utc_valid && acceptEpochTime(utc_time)
+		    && _epoch.position_source < PositionGLL) {
+			if (!_epoch.position_received) {
 				_rate_count_lat_lon++;
 			}
 
+			_gps_position->latitude = nmeaToDegrees(lat);
+			_gps_position->longitude = nmeaToDegrees(lon);
+			_gps_position->fix_type = 3;
+			_gps_position->timestamp = gps_absolute_time();
+			_epoch.position_received = true;
+			_epoch.position_source = PositionGLL;
+			_FIX_received = true;
+		}
+
+	} else if ((memcmp(_rx_buffer + 3, "GNS,", 4) == 0) && (fieldCount >= 12)) {
+		/*
+		Message GNS
+		Type Output Message
+		Time and position, together with GNSS fixing related data (number of satellites in use, and
+		the resulting HDOP, age of differential data if in use, etc.).
+		Message Structure:
+		$xxGNS,time,lat,NS,long,EW,posMode,numSV,HDOP,alt,altRef,diffAge,diffStation,navStatus*cs<CR><LF>
+		Example:
+		$GPGNS,091547.00,5114.50897,N,00012.28663,W,AA,10,0.83,111.1,45.6,,,V*71
+		$GNGNS,092721.00,2926.688781,N,11127.771644,E,DNNN,08,1.11,106.3,-20,1.0,3721,V*0D
+		*/
+		double utc_time = 0.0;
+		double lat = 0.0, lon = 0.0;
+		char pos_Mode[5] = {'N', 'N', 'N', 'N', 'N'};
+		int num_of_sv = 0;
+		float alt = 0.f, geoid_h = 0.f;
+		float hdop = 0.f;
+		char ns = '?', ew = '?';
+		int i = 0;
+		NMEA_UNUSED(pos_Mode);
+
+		const bool utc_valid = nmeaNextField(bufptr, utc_time);
+
+		nmeaNextField(bufptr, lat);
+
+		nmeaNextField(bufptr, ns);
+
+		nmeaNextField(bufptr, lon);
+
+		nmeaNextField(bufptr, ew);
+
+		/* as more GPS systems are added this string can grow, so only parse out the first X, but keep going until we hit the end of field */
+		while (*(++bufptr) != ',') {
+			if (i < 5) { pos_Mode[i++] = *bufptr; }
+		}
+
+		nmeaNextField(bufptr, num_of_sv);
+
+		nmeaNextField(bufptr, hdop);
+
+		nmeaNextField(bufptr, alt);
+
+		nmeaNextField(bufptr, geoid_h);
+
+		if (ns == 'S') {
+			lat = -lat;
+		}
+
+		if (ew == 'W') {
+			lon = -lon;
+		}
+
+		char mode = 'N';
+
+		for (int m = 0; m < 5; ++m) {
+			if (pos_Mode[m] != 'N' && pos_Mode[m] != '\0' && pos_Mode[m] != ' ') {
+				mode = pos_Mode[m];
+				break;
+			}
+		}
+
+		if (utc_valid && mode != 'N' && acceptEpochTime(utc_time) && _epoch.position_source < PositionGNS) {
+			if (!_epoch.position_received) {
+				_rate_count_lat_lon++;
+			}
+
+			_gps_position->latitude = nmeaToDegrees(lat);
+			_gps_position->longitude = nmeaToDegrees(lon);
+			_gps_position->hdop = hdop;
+			_gps_position->altitude_msl = (double)alt;
+			_gps_position->altitude_ellipsoid = (double)(alt + geoid_h);
+			_sat_num_gns = static_cast<int>(num_of_sv);
+
+			int fix_type = 0;
+
+			if (mode == 'A' || mode == 'E' || mode == 'S') {
+				fix_type = 3;
+
+			} else if (mode == 'D') {
+				fix_type = 4;
+
+			} else if (mode == 'F') {
+				fix_type = 5;
+
+			} else if (mode == 'R') {
+				fix_type = 6;
+			}
+
+			if (fix_type > 0) {
+				_gps_position->fix_type = fix_type;
+			}
+
+			_gps_position->timestamp = gps_absolute_time();
+			_epoch.position_received = true;
+			_epoch.position_source = PositionGNS;
+			_SVNUM_received = true;
+			_FIX_received = true;
 		}
 
 	} else if ((memcmp(_rx_buffer + 3, "GGA,", 4) == 0) && (fieldCount >= 14)) {
@@ -288,136 +496,42 @@ int GPSDriverNMEA::handleMessage(int len)
 			lon = -lon;
 		}
 
-		/* convert from degrees, minutes and seconds to degrees */
-		_gps_position->longitude = nmeaToDegrees(lon);
-		_gps_position->latitude = nmeaToDegrees(lat);
-		_gps_position->hdop = hdop;
-		_gps_position->altitude_msl = (double)alt;
-		_gps_position->altitude_ellipsoid = (double)(alt + geoid_h);
-		_sat_num_gga = static_cast<int>(num_of_sv);
+		if (utc_valid && acceptEpochTime(utc_time) && _epoch.position_source < PositionGGA) {
+			if (!_epoch.position_received) {
+				_rate_count_lat_lon++;
+			}
 
+			/* convert from degrees, minutes and seconds to degrees */
+			_gps_position->longitude = nmeaToDegrees(lon);
+			_gps_position->latitude = nmeaToDegrees(lat);
+			_gps_position->hdop = hdop;
+			_gps_position->altitude_msl = (double)alt;
+			_gps_position->altitude_ellipsoid = (double)(alt + geoid_h);
+			_sat_num_gga = static_cast<int>(num_of_sv);
 
-		if (fix_quality <= 0) {
-			_gps_position->fix_type = 0;
+			if (fix_quality <= 0) {
+				_gps_position->fix_type = 0;
 
-		} else {
-			/*
-			 * in this NMEA message float integers (value 5) mode has higher value than fixed integers (value 4), whereas it provides lower quality,
-			 * and since value 3 is not being used, I "moved" value 5 to 3 to add it to _gps_position->fix_type
-			 */
-			if (fix_quality == 5) { fix_quality = 3; }
+			} else {
+				/*
+				 * in this NMEA message float integers (value 5) mode has higher value than fixed integers (value 4), whereas it provides lower quality,
+				 * and since value 3 is not being used, I "moved" value 5 to 3 to add it to _gps_position->fix_type
+				 */
+				if (fix_quality == 5) { fix_quality = 3; }
 
-			/*
-			 * fix quality 1 means just a normal 3D fix, so I'm subtracting 1 here. This way we'll have 3 for auto, 4 for DGPS, 5 for floats, 6 for fixed.
-			 */
-			_gps_position->fix_type = 3 + fix_quality - 1;
-		}
+				/*
+				 * fix quality 1 means just a normal 3D fix, so I'm subtracting 1 here. This way we'll have 3 for auto, 4 for DGPS, 5 for floats, 6 for fixed.
+				 */
+				_gps_position->fix_type = 3 + fix_quality - 1;
+			}
 
-		if (!_POS_received && utc_valid && isNewEpoch(utc_time, _last_POS_timeUTC)) {
-			_last_POS_timeUTC = utc_time;
 			_gps_position->timestamp = gps_absolute_time();
-			_POS_received = true;
-			_rate_count_lat_lon++;
+			_epoch.position_received = true;
+			_epoch.position_source = PositionGGA;
+
+			_SVNUM_received = true;
+			_FIX_received = true;
 		}
-
-		_ALT_received = true;
-		_SVNUM_received = true;
-		_FIX_received = true;
-
-		_gps_position->course_accuracy = 0.1f;
-
-	} else if ((memcmp(_rx_buffer + 3, "GNS,", 4) == 0) && (fieldCount >= 12)) {
-
-		/*
-		Message GNS
-		Type Output Message
-		Time and position, together with GNSS fixing related data (number of satellites in use, and
-		the resulting HDOP, age of differential data if in use, etc.).
-		Message Structure:
-		$xxGNS,time,lat,NS,long,EW,posMode,numSV,HDOP,alt,altRef,diffAge,diffStation,navStatus*cs<CR><LF>
-		Example:
-		$GPGNS,091547.00,5114.50897,N,00012.28663,W,AA,10,0.83,111.1,45.6,,,V*71
-		$GNGNS,092721.00,2926.68811,N,11127.77164,E,DNNN,08,1.11,106.3,-20,1.0,3721,V*0D
-		$GNGNS,182243.00,4908.088781,N,12233.7501,W,AAAAN,24,0.6,191.8178,-33.6291,,,S*50
-
-		FieldNo.  Name    Unit     Format                  Example Description
-		0        xxGNS    -       string            $GPGNS GNS Message ID (xx = current Talker ID)
-		1        time     -       hhmmss.ss         091547.00 UTC time, see note on UTC representation
-		2        lat      -       ddmm.mmmmm        5114.50897 Latitude (degrees & minutes), see format description
-		3        NS       -       character         N North/South indicator
-		4        long     -       dddmm.mmmmm       00012.28663 Longitude (degrees & minutes), see format description
-		5        EW       -       character         E East/West indicator
-		6      posMode    -       character         AA Positioning mode, see position fix flags description. First character for GPS, second character forGLONASS
-		7       numSV     -       numeric         10 Number of satellites used (range: 0-99)
-		8         HDOP    -       numeric         0.83 Horizontal Dilution of Precision
-		9         alt     m       numeric         111.1 Altitude above mean sea level
-		10        sep    m        numeric         45.6 Geoid separation: difference between ellipsoid and mean sea level UBX-18010854 - R05 Advance Information Page 18 of 262 u-blox ZED-F9P Interface Description - Manual GNS continued
-		11    diffAge    s        numeric         - Age of differential corrections (blank when DGPS is not used)
-		12 diffStation   -        numeric         - ID of station providing differential corrections (blank when DGPS is not used)
-		13 navStatus    -         character         V Navigational status indicator (V = Equipment is not providing navigational status information) NMEA v4.10 and above only
-		14 cs - hexadecimal *71   Checksum
-		15 <CR><LF> - character - Carriage return and line feed
-		*/
-		double utc_time = 0.0;
-		double lat = 0.0, lon = 0.0;
-		char pos_Mode[5] = {'N', 'N', 'N', 'N', 'N'};
-		int num_of_sv = 0;
-		float alt = 0.f, geoid_h = 0.f;
-		float hdop = 0.f;
-		char ns = '?', ew = '?';
-		int i = 0;
-		NMEA_UNUSED(pos_Mode);
-
-		const bool utc_valid = nmeaNextField(bufptr, utc_time);
-
-		nmeaNextField(bufptr, lat);
-
-		nmeaNextField(bufptr, ns);
-
-		nmeaNextField(bufptr, lon);
-
-		nmeaNextField(bufptr, ew);
-
-		/* as more GPS systems are added this string can grow, so only parse out the first X, but keep going until we hit the end of field */
-		do {
-			if (i < 5) { pos_Mode[i++] =  *(bufptr); }
-
-		} while (*(++bufptr) != ',');
-
-		nmeaNextField(bufptr, num_of_sv);
-
-		nmeaNextField(bufptr, hdop);
-
-		nmeaNextField(bufptr, alt);
-
-		nmeaNextField(bufptr, geoid_h);
-
-		if (ns == 'S') {
-			lat = -lat;
-		}
-
-		if (ew == 'W') {
-			lon = -lon;
-		}
-
-		/* convert from degrees, minutes and seconds to degrees */
-		_gps_position->latitude = nmeaToDegrees(lat);
-		_gps_position->longitude = nmeaToDegrees(lon);
-		_gps_position->hdop = hdop;
-		_gps_position->altitude_msl = (double)alt;
-		_gps_position->altitude_ellipsoid = (double)(alt + geoid_h);
-		_sat_num_gns = static_cast<int>(num_of_sv);
-
-		if (!_POS_received && utc_valid && isNewEpoch(utc_time, _last_POS_timeUTC)) {
-			_last_POS_timeUTC = utc_time;
-			_gps_position->timestamp = gps_absolute_time();
-			_POS_received = true;
-			_rate_count_lat_lon++;
-		}
-
-		_ALT_received = true;
-		_SVNUM_received = true;
-
 
 	} else if ((memcmp(_rx_buffer + 3, "RMC,", 4) == 0) && (fieldCount >= 11)) {
 
@@ -450,6 +564,10 @@ int GPSDriverNMEA::handleMessage(int len)
 		int nmea_date = 0;
 		float Mag_var = 0.f;
 		char ns = '?', ew = '?';
+		NMEA_UNUSED(lat);
+		NMEA_UNUSED(lon);
+		NMEA_UNUSED(ns);
+		NMEA_UNUSED(ew);
 		NMEA_UNUSED(Mag_var);
 
 		const bool utc_valid = nmeaNextField(bufptr, utc_time);
@@ -472,65 +590,28 @@ int GPSDriverNMEA::handleMessage(int len)
 
 		nmeaNextField(bufptr, Mag_var);
 
-		if (ns == 'S') {
-			lat = -lat;
-		}
-
-		if (ew == 'W') {
-			lon = -lon;
-		}
-
-		if (Status == 'V') {
-			_gps_position->fix_type = 0;
-		}
-
-		float track_rad = track_true * M_PI_F / 180.0f; // rad in range [0, 2pi]
-
-		if (track_rad > M_PI_F) {
-			track_rad -= 2.f * M_PI_F; // rad in range [-pi, pi]
-		}
-
-		float velocity_ms = ground_speed_K / 1.9438445f;
-		float velocity_north = velocity_ms * cosf(track_rad);
-		float velocity_east  = velocity_ms * sinf(track_rad);
-
-		_gps_position->course = track_rad;
-		_gps_position->course_accuracy = 0.1f;
-
-		if (!_unicore_parser.agricaValid()) {
-			// We ignore RMC position for Unicore, because we have GGA configured at the rate we want.
-
-			/* convert from degrees, minutes and seconds to degrees */
-			_gps_position->latitude = nmeaToDegrees(lat);
-			_gps_position->longitude = nmeaToDegrees(lon);
-
-			if (!_POS_received && utc_valid && isNewEpoch(utc_time, _last_POS_timeUTC)) {
-				_gps_position->timestamp = gps_absolute_time();
-				_last_POS_timeUTC = utc_time;
-				_POS_received = true;
-				_rate_count_lat_lon++;
+		if (utc_valid && acceptEpochTime(utc_time)) {
+			if (!_epoch.time_received && nmea_date > 0) {
+				int nmea_day = static_cast<int>(nmea_date / 10000);
+				int nmea_mth = static_cast<int>((nmea_date - nmea_day * 10000) / 100);
+				int nmea_year = static_cast<int>(nmea_date - nmea_day * 10000 - nmea_mth * 100);
+				setTimeUtc(nmea_year + 2000, nmea_mth, nmea_day, utc_time);
+				_last_timestamp_time = gps_absolute_time();
+				_epoch.time_received = true;
 			}
 
-			_gps_position->ground_speed = velocity_ms;
-			_gps_position->vel_north = velocity_north;
-			_gps_position->vel_east = velocity_east;
-			_gps_position->vel_ned_valid = true; /**< Flag to indicate if NED speed is valid */
-			_gps_position->speed_accuracy = 0;
+			if (!_unicore_parser.agricaValid()) {
+				// On Unicore, velocity comes only from AGRICA (it also provides vertical speed).
+				float track_rad = track_true * M_PI_F / 180.0f; // rad in range [0, 2pi]
 
-			if (!_VEL_received && utc_valid && isNewEpoch(utc_time, _last_VEL_timeUTC)) {
-				_last_VEL_timeUTC = utc_time;
-				_VEL_received = true;
-				_rate_count_vel++;
+				if (track_rad > M_PI_F) {
+					track_rad -= 2.f * M_PI_F; // rad in range [-pi, pi]
+				}
+
+				float velocity_ms = ground_speed_K / 1.9438445f;
+				applyEpochVelocity(velocity_ms, track_rad, Status != 'V', VelocityRMC);
 			}
 		}
-
-		int nmea_day = static_cast<int>(nmea_date / 10000);
-		int nmea_mth = static_cast<int>((nmea_date - nmea_day * 10000) / 100);
-		int nmea_year = static_cast<int>(nmea_date - nmea_day * 10000 - nmea_mth * 100);
-		setTimeUtc(nmea_year + 2000, nmea_mth, nmea_day, utc_time);
-
-		_last_timestamp_time = gps_absolute_time();
-		_TIME_received = true;
 
 	}	else if ((memcmp(_rx_buffer + 3, "GST,", 4) == 0) && (fieldCount == 8)) {
 
@@ -564,13 +645,12 @@ int GPSDriverNMEA::handleMessage(int len)
 		float lat_err = 0.f, lon_err = 0.f, alt_err = 0.f;
 		float min_err = 0.f, maj_err = 0.f, deg_from_north = 0.f, rms_err = 0.f;
 
-		NMEA_UNUSED(utc_time);
 		NMEA_UNUSED(min_err);
 		NMEA_UNUSED(maj_err);
 		NMEA_UNUSED(deg_from_north);
 		NMEA_UNUSED(rms_err);
 
-		nmeaNextField(bufptr, utc_time);
+		const bool utc_valid = nmeaNextField(bufptr, utc_time);
 
 		nmeaNextField(bufptr, rms_err);
 
@@ -586,11 +666,102 @@ int GPSDriverNMEA::handleMessage(int len)
 
 		nmeaNextField(bufptr, alt_err);
 
-		_gps_position->eph = sqrtf(static_cast<float>(lat_err) * static_cast<float>(lat_err)
-					   + static_cast<float>(lon_err) * static_cast<float>(lon_err));
-		_gps_position->epv = static_cast<float>(alt_err);
+		if (utc_valid) {
+			bool apply = false;
 
-		_EPH_received = true;
+			if (_epoch.active && isSameEpoch(utc_time, _epoch.utc_hhmmss)) {
+				if (!_epoch.gst_received) {
+					apply = true;
+					_epoch.gst_received = true;
+				}
+
+			} else if (!_epoch.active && _last_epoch_valid && isSameEpoch(utc_time, _last_epoch_timeUTC)) {
+				// GST often follows RMC in the same burst after the epoch was already published.
+				apply = true;
+
+			} else if (acceptEpochTime(utc_time)) {
+				apply = true;
+				_epoch.gst_received = true;
+			}
+
+			if (apply) {
+				_gps_position->eph = sqrtf(static_cast<float>(lat_err) * static_cast<float>(lat_err)
+							   + static_cast<float>(lon_err) * static_cast<float>(lon_err));
+				_gps_position->epv = static_cast<float>(alt_err);
+			}
+		}
+
+	} else if ((memcmp(_rx_buffer + 3, "VTG,", 4) == 0) && (fieldCount >= 8)) {
+		/*$GNVTG,,T,,M,0.683,N,1.265,K*30
+		  $GNVTG,,T,,M,0.780,N,1.445,K*33
+
+		Field	Meaning
+		0	Message ID $GPVTG
+		1	Track made good (degrees true)
+		2	T: track made good is relative to true north
+		3	Track made good (degrees magnetic)
+		4	M: track made good is relative to magnetic north
+		5	Speed, in knots
+		6	N: speed is measured in knots
+		7	Speed over ground in kilometers/hour (kph)
+		8	K: speed over ground is measured in kph
+		9	The checksum data, always begins with *
+		*/
+		float track_true = 0.f;
+		char T = '?';
+		float track_mag = 0.f;
+		char M = '?';
+		float ground_speed = 0.f;
+		char N = '?';
+		float ground_speed_K = 0.f;
+		char K = '?';
+		NMEA_UNUSED(track_mag);
+		NMEA_UNUSED(T);
+		NMEA_UNUSED(M);
+		NMEA_UNUSED(N);
+		NMEA_UNUSED(ground_speed_K);
+		NMEA_UNUSED(K);
+
+		nmeaNextField(bufptr, track_true);
+
+		nmeaNextField(bufptr, T);
+
+		nmeaNextField(bufptr, track_mag);
+
+		nmeaNextField(bufptr, M);
+
+		nmeaNextField(bufptr, ground_speed);
+
+		nmeaNextField(bufptr, N);
+
+		nmeaNextField(bufptr, ground_speed_K);
+
+		nmeaNextField(bufptr, K);
+
+		if (!_unicore_parser.agricaValid()) {
+			float track_rad = track_true * M_PI_F / 180.0f; // rad in range [0, 2pi]
+
+			if (track_rad > M_PI_F) {
+				track_rad -= 2.f * M_PI_F; // rad in range [-pi, pi]
+			}
+
+			float velocity_ms = ground_speed / 1.9438445f;
+
+			if (velocity_ms <= 0.f && ground_speed_K > 0.f) {
+				velocity_ms = ground_speed_K / 3.6f;
+			}
+
+			if (_epoch.active) {
+				applyEpochVelocity(velocity_ms, track_rad, true, VelocityVTG);
+
+			} else {
+				// VTG carries no UTC time; hold it briefly for the next time-bearing sentence.
+				_pending_vtg_valid = true;
+				_pending_vtg_speed_ms = velocity_ms;
+				_pending_vtg_track_rad = track_rad;
+				_pending_vtg_time = gps_absolute_time();
+			}
+		}
 
 	} else if ((memcmp(_rx_buffer + 3, "GSA,", 4) == 0) && (fieldCount >= 17)) {
 
@@ -619,8 +790,10 @@ int GPSDriverNMEA::handleMessage(int len)
 		float pdop = 99.9f, hdop = 99.9f, vdop = 99.9f;
 
 		NMEA_UNUSED(M_pos);
+		NMEA_UNUSED(fix_mode);
 		NMEA_UNUSED(sat_id);
 		NMEA_UNUSED(pdop);
+		NMEA_UNUSED(hdop);
 
 		nmeaNextField(bufptr, M_pos);
 
@@ -636,15 +809,8 @@ int GPSDriverNMEA::handleMessage(int len)
 
 		nmeaNextField(bufptr, vdop);
 
-		if (fix_mode <= 1) {
-			_gps_position->fix_type = 0;
-
-		} else {
-			_gps_position->hdop = static_cast<float>(hdop);
-			_gps_position->vdop = static_cast<float>(vdop);
-			_DOP_received = true;
-
-		}
+		// GSA carries no UTC time; VDOP is used by the next published epoch without blocking it.
+		_gps_position->vdop = static_cast<float>(vdop);
 
 
 	} else if ((memcmp(_rx_buffer + 3, "GSV,", 4) == 0) && (fieldCount >= 3)) {
@@ -759,80 +925,6 @@ int GPSDriverNMEA::handleMessage(int len)
 		}
 
 
-	} else if ((memcmp(_rx_buffer + 3, "VTG,", 4) == 0) && (fieldCount >= 8)) {
-
-		/*$GNVTG,,T,,M,0.683,N,1.265,K*30
-		  $GNVTG,,T,,M,0.780,N,1.445,K*33
-
-		Field	Meaning
-		0	Message ID $GPVTG
-		1	Track made good (degrees true)
-		2	T: track made good is relative to true north
-		3	Track made good (degrees magnetic)
-		4	M: track made good is relative to magnetic north
-		5	Speed, in knots
-		6	N: speed is measured in knots
-		7	Speed over ground in kilometers/hour (kph)
-		8	K: speed over ground is measured in kph
-		9	The checksum data, always begins with *
-		*/
-
-		float track_true = 0.f;
-		char T;
-		float track_mag = 0.f;
-		char M;
-		float ground_speed = 0.f;
-		char N;
-		float ground_speed_K = 0.f;
-		char K;
-		NMEA_UNUSED(T);
-		NMEA_UNUSED(track_mag);
-		NMEA_UNUSED(M);
-		NMEA_UNUSED(N);
-		NMEA_UNUSED(ground_speed_K);
-		NMEA_UNUSED(K);
-
-		nmeaNextField(bufptr, track_true);
-
-		nmeaNextField(bufptr, T);
-
-		nmeaNextField(bufptr, track_mag);
-
-		nmeaNextField(bufptr, M);
-
-		nmeaNextField(bufptr, ground_speed);
-
-		nmeaNextField(bufptr, N);
-
-		nmeaNextField(bufptr, ground_speed_K);
-
-		nmeaNextField(bufptr, K);
-
-		float track_rad = track_true * M_PI_F / 180.0f; // rad in range [0, 2pi]
-
-		if (track_rad > M_PI_F) {
-			track_rad -= 2.f * M_PI_F; // rad in range [-pi, pi]
-		}
-
-		if (!_unicore_parser.agricaValid()) {
-			float velocity_ms = ground_speed / 1.9438445f;
-			float velocity_north = velocity_ms * cosf(track_rad);
-			float velocity_east  = velocity_ms * sinf(track_rad);
-			_gps_position->ground_speed = velocity_ms;
-			_gps_position->vel_north = velocity_north;
-			_gps_position->vel_east = velocity_east;
-			_gps_position->vel_ned_valid = true; /** Flag to indicate if NED speed is valid */
-			_gps_position->course_accuracy = 0.1f;
-			_gps_position->speed_accuracy = 0;
-
-			if (!_VEL_received) {
-				_VEL_received = true;
-				_rate_count_vel++;
-			}
-
-			_gps_position->course = track_rad;
-		}
-
 	} else {
 		recognized = false;
 		NMEA_DEBUG("Unable to parse %c%c%c%c message", _rx_buffer[3], _rx_buffer[4], _rx_buffer[5], _rx_buffer[6]);
@@ -841,19 +933,19 @@ int GPSDriverNMEA::handleMessage(int len)
 	if (_sat_num_gga > 0) {
 		_gps_position->satellites_used = _sat_num_gga;
 
+	} else if (_sat_num_gns > 0) {
+		_gps_position->satellites_used = _sat_num_gns;
+
 	} else if (_SVNUM_received && _SVINFO_received && _FIX_received) {
 
 		_sat_num_gsv = _sat_num_gpgsv + _sat_num_glgsv + _sat_num_gagsv
 			       + _sat_num_gbgsv + _sat_num_bdgsv;
-		_gps_position->satellites_used = MAX(_sat_num_gns, _sat_num_gsv);
+		_gps_position->satellites_used = _sat_num_gsv;
 	}
 
-	if (_VEL_received && _POS_received) {
-		_gps_position->timestamp_time_relative = (int32_t)(_last_timestamp_time - _gps_position->timestamp);
-		ret |= 1;
-		_VEL_received = false;
-		_POS_received = false;
-	}
+	// Publish once position, date/time and velocity for the same UTC epoch are available.
+	// GST, GSA and GSV are handled above without gating the epoch.
+	ret |= publishEpochIfComplete();
 
 	if (recognized && ret == 0) {
 		// A known, checksummed sentence that carries neither a position nor a
@@ -912,8 +1004,6 @@ int GPSDriverNMEA::receive(unsigned timeout)
 
 				} else if (result == UnicoreParser::Result::GotAgrica) {
 
-					// Don't mark this as handled, just publish it with position later.
-
 					// Receiving this message tells us that we are talking to a UM982. If
 					// UNIHEADINGA is not configured by default, we request it now.
 
@@ -921,26 +1011,36 @@ int GPSDriverNMEA::receive(unsigned timeout)
 						request_unicore_messages();
 					}
 
-					_gps_position->ground_speed = _unicore_parser.agrica().velocity_m_s;
-					_gps_position->vel_north = _unicore_parser.agrica().velocity_north_m_s;
-					_gps_position->vel_east = _unicore_parser.agrica().velocity_east_m_s;
-					_gps_position->vel_down = -_unicore_parser.agrica().velocity_up_m_s;
-					// speed_accuracy contains a 1-sigma speed accuracy in m/s.
-					_gps_position->speed_accuracy = sqrtf(
-										(_unicore_parser.agrica().stddev_velocity_north_m_s * _unicore_parser.agrica().stddev_velocity_north_m_s +
-												_unicore_parser.agrica().stddev_velocity_east_m_s * _unicore_parser.agrica().stddev_velocity_east_m_s +
-												_unicore_parser.agrica().stddev_velocity_up_m_s * _unicore_parser.agrica().stddev_velocity_up_m_s));
+					const UnicoreParser::Agrica &agrica = _unicore_parser.agrica();
 
-					_gps_position->course = atan2f(
-									_unicore_parser.agrica().velocity_north_m_s,
-									_unicore_parser.agrica().velocity_east_m_s);
+					if (agrica.time_valid && acceptEpochTime(agrica.utc_hhmmss)) {
+						if (_epoch.velocity_source < VelocityAgrica) {
+							_gps_position->ground_speed = agrica.velocity_m_s;
+							_gps_position->vel_north = agrica.velocity_north_m_s;
+							_gps_position->vel_east = agrica.velocity_east_m_s;
+							_gps_position->vel_down = -agrica.velocity_up_m_s;
+							// speed_accuracy contains a 1-sigma speed accuracy in m/s.
+							_gps_position->speed_accuracy = sqrtf(
+												(agrica.stddev_velocity_north_m_s * agrica.stddev_velocity_north_m_s +
+														agrica.stddev_velocity_east_m_s * agrica.stddev_velocity_east_m_s +
+														agrica.stddev_velocity_up_m_s * agrica.stddev_velocity_up_m_s));
 
-					_gps_position->vel_ned_valid = true;
-					_VEL_received = true;
-					_rate_count_vel++;
+							_gps_position->course = atan2f(
+											agrica.velocity_north_m_s,
+											agrica.velocity_east_m_s);
 
-					// We don't specifically publish this but it's just added with the next position
-					// update.
+							_gps_position->vel_ned_valid = true;
+
+							if (!_epoch.velocity_received) {
+								_rate_count_vel++;
+							}
+
+							_epoch.velocity_received = true;
+							_epoch.velocity_source = VelocityAgrica;
+						}
+
+						handled |= publishEpochIfComplete();
+					}
 				}
 			}
 
@@ -1008,8 +1108,8 @@ void GPSDriverNMEA::request_unicore_messages()
 	}
 
 	{
-		// eph, epv
-		uint8_t buf[] = "GPGST COM1 1.0\r\n";
+		// eph, epv (same rate as GGA and AGRICA so epochs can be grouped)
+		uint8_t buf[] = "GPGST COM1 0.2\r\n";
 		write(buf, sizeof(buf) - 1);
 	}
 
@@ -1020,8 +1120,8 @@ void GPSDriverNMEA::request_unicore_messages()
 	}
 
 	{
-		// time
-		uint8_t buf[] = "GPRMC COM1 1.0\r\n";
+		// date and time (same rate as GGA and GST)
+		uint8_t buf[] = "GPRMC COM1 0.2\r\n";
 		write(buf, sizeof(buf) - 1);
 	}
 }
@@ -1130,7 +1230,7 @@ int GPSDriverNMEA::configure(unsigned &baudrate, const GPSConfig &config)
 		gps_usleep(2000);
 
 		// If a valid POS message is received we have GPS
-		if (_POS_received || ret > 0) {
+		if (_epoch.position_received || ret > 0) {
 			return 0;
 		}
 	}
@@ -1139,7 +1239,7 @@ int GPSDriverNMEA::configure(unsigned &baudrate, const GPSConfig &config)
 	const unsigned baudrates_to_try[] = {9600, 19200, 38400, 57600, 115200, 230400};
 	unsigned test_baudrate;
 
-	for (unsigned int baud_i = 0; !_POS_received
+	for (unsigned int baud_i = 0; !_epoch.position_received
 	     && baud_i < sizeof(baudrates_to_try) / sizeof(baudrates_to_try[0]); baud_i++) {
 
 		test_baudrate = baudrates_to_try[baud_i];
@@ -1152,7 +1252,7 @@ int GPSDriverNMEA::configure(unsigned &baudrate, const GPSConfig &config)
 		gps_usleep(2000);
 
 		// If a valid POS message is received we have GPS
-		if (_POS_received || ret > 0) {
+		if (_epoch.position_received || ret > 0) {
 			return 0;
 		}
 	}
