@@ -69,7 +69,7 @@ private:
 	void request_unicore_messages();
 
 	UnicoreParser _unicore_parser;
-	gps_abstime _unicore_heading_received_last;
+	gps_abstime _unicore_heading_received_last{0};
 
 	enum class NMEADecodeState {
 		uninit,
@@ -95,18 +95,73 @@ private:
 		return (utc_hhmmss > last_hhmmss) || (last_hhmmss - utc_hhmmss > 120000.0);
 	}
 
+	/** Whether two NMEA hhmmss.ss times describe the same epoch (tolerance for decimal formatting). */
+	static bool isSameEpoch(double utc_hhmmss, double epoch_hhmmss)
+	{
+		const double delta = utc_hhmmss - epoch_hhmmss;
+		return (delta > -0.005) && (delta < 0.005);
+	}
+
+	/**
+	 * Accept a sentence carrying UTC time into the current epoch. A newer time starts a new epoch and
+	 * drops the previous one if it was incomplete; an older or duplicate time is rejected.
+	 */
+	enum PositionSource : uint8_t {
+		PositionNone = 0,
+		PositionGLL = 1,
+		PositionGNS = 2,
+		PositionGGA = 3,
+	};
+
+	enum VelocitySource : uint8_t {
+		VelocityNone = 0,
+		VelocityVTG = 1,
+		VelocityRMC = 2,
+		VelocityAgrica = 3,
+	};
+
+	bool acceptEpochTime(double utc_hhmmss);
+	void resetEpoch();
+	void warnMissingEpochSentences();
+	int publishEpochIfComplete();
+	void applyEpochVelocity(float speed_ms, float track_rad, bool valid, VelocitySource source);
+
+
 	int32_t read_int();
 	double read_float();
 	char read_char();
 
 	sensor_gnss_s *_gps_position {nullptr};
 	satellite_info_s *_satellite_info {nullptr};
-	double _last_POS_timeUTC{0};
-	double _last_VEL_timeUTC{0};
 	uint64_t _last_timestamp_time{0};
 
-	uint8_t _sat_num_gga{0};
+	struct EpochState {
+		double utc_hhmmss{0.};
+		bool active{false};
+		bool position_received{false};
+		PositionSource position_source{PositionNone};
+		bool time_received{false};
+		bool velocity_received{false};
+		VelocitySource velocity_source{VelocityNone};
+		bool gst_received{false};
+	};
+
+	EpochState _epoch;
+	double _last_epoch_timeUTC{0};
+	bool _last_epoch_valid{false};
+	uint8_t _missing_sentence_warning_mask{0};
+
+	// VTG has no UTC time. Keep it briefly so a VTG preceding the epoch's position
+	// sentence in the same receiver burst can still be matched to that epoch.
+	bool _pending_vtg_valid{false};
+	float _pending_vtg_speed_ms{0.f};
+	float _pending_vtg_track_rad{0.f};
+	gps_abstime _pending_vtg_time{0};
+	static constexpr gps_abstime kPendingVelocityMaxAgeUs = 50000;
+
 	uint8_t _sat_num_gns{0};
+
+	uint8_t _sat_num_gga{0};
 	uint8_t _sat_num_gsv{0};
 	uint8_t _sat_num_gpgsv{0};
 	uint8_t _sat_num_glgsv{0};
@@ -117,16 +172,9 @@ private:
 	bool _clock_set {false};
 
 //  check if we got all basic essential packages we need
-	bool _TIME_received{false};
-	bool _POS_received{false};
-	bool _ALT_received{false};
 	bool _SVNUM_received{false};
 	bool _SVINFO_received{false};
 	bool _FIX_received{false};
-	bool _DOP_received{false};
-	bool _VEL_received{false};
-	gps_abstime _vel_received_last{0};
-	bool _EPH_received{false};
 
 	NMEADecodeState _decode_state{NMEADecodeState::uninit};
 	uint8_t _rx_buffer[NMEA_RECV_BUFFER_SIZE] {};

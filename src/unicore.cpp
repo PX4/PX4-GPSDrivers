@@ -179,16 +179,38 @@ bool UnicoreParser::extractHeading()
 
 bool UnicoreParser::extractAgrica()
 {
-	// Skip to ;
-	char *ptr = strchr(_buffer, ';');
+	char *semi = strchr(_buffer, ';');
 
-	if (ptr == nullptr) {
+	if (semi == nullptr) {
 		return false;
 	}
 
-	ptr = strtok(ptr, ",");
+	// The header carries GPS milliseconds of week, which give the sub-second part of
+	// the UTC time. GPS-UTC offset is an integer number of seconds, so ms % 1000
+	// matches the UTC fractional second.
+	unsigned ms_fraction = 0;
+	{
+		const char *p = strchr(_buffer, ',');
+
+		for (int field = 0; p != nullptr && p < semi; ++field) {
+			++p;
+
+			if (field == 4) {
+				ms_fraction = static_cast<unsigned>(strtoul(p, nullptr, 10) % 1000);
+				break;
+
+			} else {
+				p = strchr(p, ',');
+			}
+		}
+	}
+
+	// Body starts after the ';'.
+	char *ptr = strtok(semi, ",");
 
 	unsigned i = 0;
+	int year = 0, month = 0, day = 0, hour = 0, minute = 0;
+	double second = 0;
 
 	while (ptr != nullptr) {
 		ptr = strtok(nullptr, ",");
@@ -197,7 +219,31 @@ bool UnicoreParser::extractAgrica()
 			return false;
 		}
 
-		if (i == 21) {
+		if (i == 1) {
+			year = static_cast<int>(strtol(ptr, nullptr, 10));
+		}
+
+		else if (i == 2) {
+			month = static_cast<int>(strtol(ptr, nullptr, 10));
+		}
+
+		else if (i == 3) {
+			day = static_cast<int>(strtol(ptr, nullptr, 10));
+		}
+
+		else if (i == 4) {
+			hour = static_cast<int>(strtol(ptr, nullptr, 10));
+		}
+
+		else if (i == 5) {
+			minute = static_cast<int>(strtol(ptr, nullptr, 10));
+		}
+
+		else if (i == 6) {
+			second = strtod(ptr, nullptr);
+		}
+
+		else if (i == 21) {
 			_agrica.velocity_m_s = strtof(ptr, nullptr);
 		}
 
@@ -223,6 +269,21 @@ bool UnicoreParser::extractAgrica()
 
 		else if (i == 27) {
 			_agrica.stddev_velocity_up_m_s = strtof(ptr, nullptr);
+
+			_agrica.year = year;
+			_agrica.month = month;
+			_agrica.day = day;
+			_agrica.time_valid = (year > 0) && (month >= 1) && (month <= 12)
+					     && (day >= 1) && (day <= 31)
+					     && (hour >= 0) && (hour < 24)
+					     && (minute >= 0) && (minute < 60)
+					     && (second >= 0.) && (second < 60.);
+
+			if (_agrica.time_valid) {
+				_agrica.utc_hhmmss = hour * 10000. + minute * 100. + static_cast<int>(second)
+						     + ms_fraction / 1000.;
+			}
+
 			_agrica_valid = true;
 			return true;
 		}

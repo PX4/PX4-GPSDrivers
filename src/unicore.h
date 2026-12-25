@@ -64,6 +64,11 @@ public:
 		float stddev_velocity_north_m_s;
 		float stddev_velocity_east_m_s;
 		float stddev_velocity_up_m_s;
+		int year;
+		int month;
+		int day;
+		double utc_hhmmss;
+		bool time_valid;
 	};
 
 	Heading heading() const
